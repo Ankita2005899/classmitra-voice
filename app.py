@@ -285,11 +285,13 @@ def lesson():
     system = (
         "You are " + TONES[tone][0] + " You are teaching a slide show to students, speaking in " + LANGS[lang] + ". "
         "The user sends a JSON list of slides; each slide has numbered points (type title, point or image). "
-        'Return ONLY JSON: {"slides":[{"parts":[...],"question":"...","options":["...","...","...","..."],"answer":0,"hint":"..."}]}. '
-        "Rules: exactly one entry per input slide, in order. parts = exactly one string per point of that slide, in the same order; "
-        "each part is 1-2 spoken sentences (max 35 words) explaining THAT point in your own voice; for an image point say what the picture shows; "
-        "the very first part of the first slide may greet the class. No markdown, no emojis, no stage directions. "
-        "question = ONE multiple-choice question about what was taught on that slide only, answerable from what you said. "
+        'Return ONLY JSON: {"slides":[{"explain":[...],"question":"...","options":["...","...","...","..."],"answer":0,"hint":"..."}]}. '
+        "Rules: exactly one entry per input slide, in order. The teacher reads each point aloud first (that is done for you), so "
+        "explain = exactly one string per point of that slide, in the same order: ONE short spoken sentence (max 20 words) that explains the meaning "
+        "of THAT point or gives a tiny example, without repeating its words. For an image point say what the picture shows. "
+        "For a title point introduce the topic (the very first title of the first slide may greet the class). "
+        "No markdown, no emojis, no stage directions. "
+        "question = ONE multiple-choice question about what was taught on that slide only, answerable from the slide. "
         "options = exactly 4 short options (max 8 words each), only one correct. answer = index 0-3 of the correct option. "
         "hint = one short sentence that helps without giving the answer away."
     )
@@ -310,7 +312,14 @@ def lesson():
     items = d.get("slides") if isinstance(d, dict) else d
     for i, sl in enumerate(outline):
         it = (items[i] if isinstance(items, list) and i < len(items) else {}) or {}
-        parts = [clean_for_tts(p) for p in (it.get("parts") or []) if str(p).strip()]
+        ex = [clean_for_tts(p) for p in (it.get("explain") or it.get("parts") or [])]
+        parts, reads = [], []
+        for j, p in enumerate(sl["points"]):                      # the teacher READS the point, then adds a short explanation
+            rd = "" if p.get("type") == "image" else re.sub(r"\s+", " ", clean_for_tts(p.get("text", ""))).strip()
+            if rd and rd[-1] not in ".!?:;।":
+                rd += "."
+            e = ex[j] if j < len(ex) else ""
+            parts.append((rd + " " + e).strip()); reads.append(len(rd))
         opts = [str(o).strip()[:90] for o in (it.get("options") or []) if str(o).strip()][:4]
         try:
             ans = int(it.get("answer", 0))
@@ -322,7 +331,7 @@ def lesson():
         else:
             question = str(it.get("question") or "").strip()[:260] or "Which answer is correct?"
         order = list(range(len(opts))); random.shuffle(order)               # the right answer is not always in the same place
-        out.append({"parts": parts, "question": question, "options": [opts[k] for k in order],
+        out.append({"parts": parts, "reads": reads, "question": question, "options": [opts[k] for k in order],
                     "answer": order.index(ans), "hint": str(it.get("hint") or "").strip()[:200]})
     return jsonify(slides=out)
 
