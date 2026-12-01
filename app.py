@@ -210,7 +210,7 @@ def analyze():
         "Every list item: max 14 words, starting with one fitting emoji. "
         "Also add \"images\": an object with keys cover, key_points, advantages, disadvantages, applications, example. "
         "Each value is an object {\"query\": ..., \"prompt\": ..., \"emoji\": ...}. "
-        "query = 2-4 English words for ONE concrete thing to photograph for that slide. "
+        "query = 2-4 English words for ONE concrete subject for that slide. "
         "prompt = ONE English sentence (max 35 words) describing a clear, simple, colourful visual scene that shows THAT slide's main idea and its first two points: "
         "name the concrete objects, setting and action. For abstract or technical topics show a friendly everyday scene (people, devices, screens, tools), never an abstract concept. "
         "Every query and prompt must LITERALLY show the subject of that slide in its own field. NEVER use metaphors, symbols or puns "
@@ -524,10 +524,22 @@ def pptx_export():
 
 _img_cache = {}
 STYLES = {
-    "photo": "realistic professional photo, natural light",
-    "2d": "flat 2D vector illustration, clean shapes, soft professional colors",
-    "3d": "3D render, smooth clay style, soft studio lighting",
-    "cinematic": "cinematic 4K render, dramatic lighting, depth of field",
+    "photo": (
+        "Real-life DSLR photograph, natural daylight, authentic real-world photo of: ",
+        ", realistic photography, not an illustration, not a cartoon, no text, no letters, no watermark",
+    ),
+    "2d": (
+        "Flat 2D vector illustration artwork, clean cartoon drawing, crisp shapes, soft cel-shaded colors, NOT a photograph, NOT realistic: ",
+        ", flat 2D vector illustration style, no photorealism, no text, no letters, no watermark",
+    ),
+    "3d": (
+        "Stylized 3D clay render artwork, smooth 3D models, soft studio lighting, NOT a real photograph: ",
+        ", 3D digital render style, no text, no letters, no watermark",
+    ),
+    "cinematic": (
+        "Cinematic stylized 4K digital artwork, dramatic lighting, rich depth of field: ",
+        ", cinematic artwork style, no text, no letters, no watermark",
+    ),
 }
 
 
@@ -589,7 +601,7 @@ class NoKeys(Exception):
     pass
 
 
-VARIANTS = ["", ", different camera angle", ", close-up view", ", wide view", ", different composition"]
+VARIANTS = ["", ", centered framing", ", wide view", ", detailed composition", ", clean layout"]
 
 
 def _cloudflare(prompt):
@@ -657,7 +669,12 @@ def image():
                     why.append("pixabay: no photo found")
             except Exception as e:
                 why.append("pixabay: %s" % str(e).replace(pkey, "***"))
-    scene = "%s, %s, no text, no letters, no watermark" % (p or q, STYLES[style])
+    base_desc = p or q
+    if style != "photo":
+        base_desc = re.sub(r"\b(photo|photograph|photorealistic|realistic|camera|dslr|real[- ]life)\b", "", base_desc, flags=re.I)
+        base_desc = re.sub(r"\s+", " ", base_desc).strip(" ,.;:") or q
+    pre, suf = STYLES[style]
+    scene = "%s%s%s" % (pre, base_desc, suf)
     cf_ready = True
     if not uri:
         for attempt in range(2):

@@ -210,18 +210,42 @@ async function fetchOne(e) {
   return why;
 }
 
+let imgPromise = null;
 async function getImgs() {
   if ($("imgstyle").value === "none") return;
-  const list = allEls().filter((x) => x.type === "img" && (x.q || x.p) && !x.src), msg = $("msg");
-  let failed = 0, why = "";
-  for (let i = 0; i < list.length; i++) {
-    msg.className = ""; msg.textContent = `Making image ${i + 1} of ${list.length}…`;
-    const w = await fetchOne(list[i]);
-    if (w) { failed++; why = w; }
-  }
-  msg.className = failed ? "err" : "";
-  msg.textContent = failed ? `${failed} image(s) failed (${why}). Add the free keys in .env, then click "Retry images".` : "";
+  if (imgPromise) return imgPromise;
+  imgPromise = (async () => {
+    const list = allEls().filter((x) => x.type === "img" && (x.q || x.p) && !x.src), msg = $("msg");
+    if (!list.length) return;
+    let failed = 0, why = "", done = 0;
+    const worker = async (item) => {
+      const w = await fetchOne(item);
+      done++;
+      msg.className = ""; msg.textContent = `Making image ${done} of ${list.length}…`;
+      if (w) { failed++; why = w; }
+      if (window.Teacher && window.Teacher.refresh) window.Teacher.refresh();
+    };
+    for (let i = 0; i < list.length; i += 2) {
+      await Promise.all(list.slice(i, i + 2).map(worker));
+    }
+    msg.className = failed ? "err" : "";
+    msg.textContent = failed ? `${failed} image(s) failed (${why}). Add the free keys in .env, then click "Retry images".` : "";
+  })();
+  try { await imgPromise; } finally { imgPromise = null; }
 }
+async function waitForImages() {
+  if (imgPromise) await imgPromise;
+  if ($("imgstyle").value !== "none" && allEls().some((x) => x.type === "img" && (x.q || x.p) && !x.src)) {
+    await getImgs();
+  }
+}
+$("imgstyle").onchange = () => {
+  if (!deck.length) return;
+  const st = $("imgstyle").value;
+  if (st === "none") return;
+  allEls().forEach((x) => { if (x.type === "img" && (x.q || x.p)) { x.src = null; x.state = "load"; } });
+  draw(); getImgs();
+};
 $("retry").onclick = () => getImgs();
 $("newimg").onclick = async () => {
   const e = curEl(); if (!e || e.type !== "img") return;
@@ -345,6 +369,6 @@ async function fetchLesson() {
   lessonCache = { key, promise }; promise.catch(() => { if (lessonCache && lessonCache.key === key) lessonCache = null; });
   return promise;
 }
-window.Studio = { lessonData, fetchLesson, invalidateLesson: () => { lessonCache = null; } };
+window.Studio = { lessonData, fetchLesson, waitForImages, invalidateLesson: () => { lessonCache = null; } };
 })();
 
