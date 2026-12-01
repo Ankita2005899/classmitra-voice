@@ -1,11 +1,13 @@
 (() => {
 const $ = (id) => document.getElementById(id);
-const cv = $("tcv"), ctx = cv.getContext("2d"), CW = 960, CH = 540, lim = (v, a, b) => Math.max(a, Math.min(b, v));
-const BX = 360, BY = 40, BW = 580, BH = 326, SC = BW / 1280;            // the screen on the right, and its scale from a 1280x720 slide
-const FS = 0.8, FX0 = 178 - 320 * FS, FY0 = 528 - 672 * FS;            // the teacher stands at the left (figure drawn in 640x720 units)
-const UIF = "'Segoe UI','Nirmala UI',sans-serif", SKIN = "#f0c9a0", SKIN_D = "#b9835c", DARK = "#2b1d14";
+const cv = $("tcv"), ctx = cv.getContext("2d"), CW = 1280, CH = 720, lim = (v, a, b) => Math.max(a, Math.min(b, v));
+// Screen gets 71.25% width (912 / 1280) and 71.25% height (513 / 720); teacher stands on the left (~27.5% width)
+const BX = 352, BY = 16, BW = 912, BH = 513;
+const FS = 0.94, FX0 = 172 - 320 * FS, FY0 = 708 - 672 * FS;
+const UIF = "'Segoe UI','Nirmala UI',sans-serif";
 const tau = new Audio();
 let ac, an, buf, fbuf, dest, rec, chunks = [], sm = 0, gs = 0, hi = 0.5, peak = 0.05, audioOn = false, runId = 0, prog = () => 0;
+let zoomFocus = { x: 640, y: 355 };
 const L = { state: "idle", lesson: null, i: 0, n: 0, parts: [], reads: [], pf: 0, cum: [], total: 0, part: 0, frac: 0, canv: [], wps: [], score: 0, q: null, wrong: [], hover: -1, fb: null, revealed: false, opt: [], pick: null };
 
 /* ================= helpers ================= */
@@ -16,21 +18,54 @@ function wrap(c, text, maxW) {
   lines.push(cur); return lines;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shade = (h, f) => { const v = parseInt(h.slice(1), 16), c = (x) => lim(Math.round(f >= 1 ? x + (255 - x) * (f - 1) : x * f), 0, 255); return `rgb(${c((v >> 16) & 255)},${c((v >> 8) & 255)},${c(v & 255)})`; };
+const svgOn = (c, d) => {
+  const t = d.match(/[MLCQZ]|-?\d*\.?\d+/g); c.beginPath(); let i = 0, cmd;
+  const n = () => +t[i++];
+  while (i < t.length) {
+    if (/[MLCQZ]/.test(t[i])) cmd = t[i++];
+    if (cmd === "M") c.moveTo(n(), n());
+    else if (cmd === "L") c.lineTo(n(), n());
+    else if (cmd === "C") c.bezierCurveTo(n(), n(), n(), n(), n(), n());
+    else if (cmd === "Q") c.quadraticCurveTo(n(), n(), n(), n());
+    else if (cmd === "Z") c.closePath();
+  }
+};
+const fillStrokeOn = (c, fill, stroke, lw) => { if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw || 2; c.stroke(); } };
 
-/* ================= slides drawn onto the screen (same layout as the editor) ================= */
+/* ================= slides drawn onto the screen (enlarged text for crisp video readability) ================= */
 const imgs = new Map();
 const loadImg = (src) => !src ? Promise.resolve(null) : (imgs.has(src) ? imgs.get(src) : (imgs.set(src, new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; })), imgs.get(src)));
+
+function measureParagraphs(x, text, ew, fs, lh) {
+  const paras = String(text).split("\n");
+  let totalH = 0;
+  for (const para of paras) totalH += wrap(x, para, ew).length * lh;
+  return totalH;
+}
+
 async function renderSlide(sl, pal) {
   const W = 1280, H = 720, u = W / 100, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
   if (sl.bg) x.fillStyle = sl.bg; else { const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, pal[0]); g.addColorStop(1, pal[1]); x.fillStyle = g; }
   x.fillRect(0, 0, W, H); x.fillStyle = pal[4]; x.fillRect(0, 0, u * 1.1, H);
-  const wps = [];                                                         // pointer targets, in the same order as the lesson's points
+  const wps = [];
   for (const e of sl.els) {
     const ex = (e.x * W) / 100, ey = (e.y * H) / 100, ew = (e.w * W) / 100, eh = (e.h * H) / 100;
     if (e.type === "text") {
-      const fs = e.size * u, al = e.align === "center" ? "center" : e.align === "right" ? "right" : "left";
+      // Boost slide font size in video while keeping every line inside its box
+      const baseFs = e.size * u;
+      const maxBoost = e.role === "title" ? Math.max(baseFs * 1.25, 5.4 * u) : e.role === "head" ? Math.max(baseFs * 1.2, 5.2 * u) : Math.max(baseFs * 1.45, 3.4 * u);
+      let fs = maxBoost;
+      const minFs = Math.min(baseFs, 2.2 * u);
+      const al = e.align === "center" ? "center" : e.align === "right" ? "right" : "left";
+      while (fs > baseFs && fs > minFs) {
+        x.font = `${e.bold ? 800 : 500} ${fs}px ${UIF}`;
+        if (measureParagraphs(x, e.text, ew, fs, fs * 1.38) <= eh * 1.02) break;
+        fs -= u * 0.12;
+      }
+      if (fs < baseFs) fs = baseFs;
       x.font = `${e.bold ? 800 : 500} ${fs}px ${UIF}`; x.fillStyle = e.color; x.textBaseline = "top"; x.textAlign = al;
-      const ax = al === "center" ? ex + ew / 2 : al === "right" ? ex + ew : ex, lh = fs * 1.45, boxes = []; let cy = ey;
+      const ax = al === "center" ? ex + ew / 2 : al === "right" ? ex + ew : ex, lh = fs * 1.38, boxes = []; let cy = ey;
       for (const para of String(e.text).split("\n")) {
         const lines = wrap(x, para, ew), top = cy; let mw = 0; const ls = [];
         for (const ln of lines) {
@@ -58,14 +93,37 @@ async function buildSlides(data) {
   for (const sl of data.slides) { const r = await renderSlide(sl, data.pal); cs.push(r.canvas); ws.push(r.wps); }
   L.canv = cs; L.wps = ws; L.n = cs.length;
 }
-async function refresh() {                                                 // keeps the screen showing the latest slides while no lesson is running
+async function refresh() {
   if (L.state !== "idle" || !window.Studio) return;
   try { await buildSlides(window.Studio.lessonData()); } catch (_) {}
 }
 
-/* ================= arms: never folded, elbow always well outside the body ================= */
+/* ================= 14 Teacher Faces + Custom Uploaded Face ================= */
+const FACES = [
+  { id: "priya",    name: "Priya",     role: "Classic Teacher",   tone: "teacher",     gender: "female", f: 1, skin: "#e6b48c", hair: "#2b1b15", hs: "long",     top: "#2b3f73", top2: "#1f2f58", under: "#f7f4ef", pants: "#2b2f3a", shoes: "#2a1d18", cuff: "#f7f4ef", glasses: "#7a2f3a", lip: "#c35a63", suit: 1, pearls: 1, bindi: "#a82432" },
+  { id: "ananya",   name: "Ananya",    role: "Modern Educator",   tone: "teacher",     gender: "female", f: 1, skin: "#f0c3a0", hair: "#1f1512", hs: "ponytail", top: "#156f74", top2: "#0e5155", under: "#ffffff", pants: "#242c38", shoes: "#1e1612", cuff: "#ffffff", lip: "#cc5d6c", suit: 1 },
+  { id: "meera",    name: "Meera",     role: "Warm Mentor",       tone: "teacher",     gender: "female", f: 1, skin: "#d99f76", hair: "#241914", hs: "bun",      top: "#7d2238", top2: "#5a1627", under: "#f8ebd2", pants: "#381c24", shoes: "#2b1b16", cuff: "#f8ebd2", lip: "#b84b58", suit: 1, pearls: 1, bindi: "#c42b2b" },
+  { id: "kavita",   name: "Dr. Kavita",role: "Science Prof",      tone: "scientist",   gender: "female", f: 1, skin: "#e8ba93", hair: "#35251d", hs: "bob",      top: "#eef2f7", top2: "#cfd8e3", under: "#2b5c8f", pants: "#343b49", shoes: "#242429", cuff: "#2b5c8f", glasses: "#2a2d36", lip: "#bf5861", suit: 1 },
+  { id: "riya",     name: "Riya",      role: "Friendly Tutor",    tone: "shopkeeper",  gender: "female", f: 1, skin: "#f2c8a8", hair: "#4a2e1f", hs: "braid",    top: "#b66d1f", top2: "#8f5213", under: "#fff8ef", pants: "#333947", shoes: "#2e1f18", cuff: "#fff8ef", lip: "#cf626b", suit: 1 },
+  { id: "zoya",     name: "Zoya",      role: "Creative Coach",    tone: "teacher",     gender: "female", f: 1, skin: "#d69b72", hair: "#211612", hs: "curly",    top: "#5a3d8a", top2: "#422a69", under: "#f7f3fa", pants: "#2b2a38", shoes: "#1e1a24", cuff: "#f7f3fa", glasses: "#c8a24a", lip: "#b84e62", suit: 1 },
+  { id: "neha",     name: "Neha Dadi", role: "Storyteller",       tone: "storyteller", gender: "female", f: 1, skin: "#dfb088", hair: "#9ea2aa", hs: "bun",      top: "#7c4d3a", top2: "#5c3627", under: "#f7efe4", pants: "#3d2f2b", shoes: "#291e1a", cuff: "#f7efe4", glasses: "#7a5230", lip: "#b55c60", suit: 1, pearls: 1, bindi: "#992424" },
+  { id: "aarav",    name: "Aarav",     role: "Tech Mentor",       tone: "teacher",     gender: "male",   f: 0, skin: "#e6b48c", hair: "#1e1714", hs: "quiff",    top: "#293242", top2: "#1c2330", under: "#f2f5fa", tie: "#2f74c0", pants: "#222630", shoes: "#181412", cuff: "#f2f5fa", lip: "#b5645a", suit: 1 },
+  { id: "vikram",   name: "Vikram",    role: "Principal",         tone: "principal",   gender: "male",   f: 0, skin: "#dcac84", hair: "#a3a3a8", hs: "short",    top: "#2b2d3a", top2: "#1d1f2a", under: "#f4f4f4", tie: "#b8932f", pants: "#23252e", shoes: "#16110d", cuff: "#f4f4f4", glasses: "#2a2a30", lip: "#b3665c", suit: 1, stache: 1 },
+  { id: "rohan",    name: "Dr. Rohan", role: "Scientist",         tone: "scientist",   gender: "male",   f: 0, skin: "#e8bd96", hair: "#4a3526", hs: "curly",    top: "#f3f3f3", top2: "#d3d8df", under: "#3b6ea5", pants: "#3a3f4d", shoes: "#2a2a2a", cuff: "#3b6ea5", glasses: "#2a2a30", lip: "#b9655f", suit: 1 },
+  { id: "kabir",    name: "Kabir",     role: "Sports Coach",      tone: "cricketer",   gender: "male",   f: 0, skin: "#d6a078", hair: "#1f1612", hs: "short",    top: "#2d6bd6", top2: "#1f4fa8", under: null, pants: "#f0f0f0", shoes: "#ffffff", cuff: "#ffffff", lip: "#b05a52", hat: "cap" },
+  { id: "arjun",    name: "Arjun",     role: "Village Guide",     tone: "farmer",      gender: "male",   f: 0, skin: "#c98f64", hair: "#2e211b", hs: "short",    top: "#4d8a4a", top2: "#3d6e3b", under: null, pants: "#cdbf94", shoes: "#6b4423", lip: "#a9584c", hat: "straw", stache: 1 },
+  { id: "dev",      name: "Dev",       role: "Shopkeeper",        tone: "shopkeeper",  gender: "male",   f: 0, skin: "#dfa97e", hair: "#2b201b", hs: "short",    top: "#8a4b2a", top2: "#6b381d", under: "#faf3e8", pants: "#363332", shoes: "#241914", cuff: "#faf3e8", glasses: "#3b2c22", lip: "#ad5c52", suit: 1, beard: 1 },
+  { id: "siddharth",name: "Prof. Sid", role: "Senior Professor",  tone: "principal",   gender: "male",   f: 0, skin: "#e0b088", hair: "#6b6e76", hs: "quiff",    top: "#544135", top2: "#3d2f26", under: "#f5f1ea", tie: "#8a2b32", pants: "#2b2826", shoes: "#1f1814", cuff: "#f5f1ea", glasses: "#1f1e24", lip: "#ad6058", suit: 1, beard: 1 },
+];
+let activeFaceId = FACES[0].id;
+const customFace = { img: null, fm: null, marks: [], bgRGB: [255, 255, 255], cut: null, cutKey: "", skin: "#e6b48c", thumb: null };
+
+function currentFace() { return FACES.find((f) => f.id === activeFaceId) || FACES[0]; }
+function voiceGender() { return activeFaceId === "custom" ? ($("tone").value === "principal" || $("tone").value === "farmer" || $("tone").value === "cricketer" ? "male" : "female") : currentFace().gender; }
+
+/* ================= arms ================= */
 const ARM1 = 105, ARM2 = 100, REST_R = [466, 477], REST_L = [174, 477];
-const GEST = [   // relaxed hand positions (x, y, hold seconds) while the teacher talks without pointing
+const GEST = [
   { R: [[520, 372, 1.5]] },
   { R: [[505, 385, 0.9], [535, 355, 0.9]], L: [[135, 385, 0.9], [105, 355, 0.9]] },
   { R: [[548, 335, 1.3]], L: [[92, 335, 1.3]] },
@@ -89,237 +147,536 @@ function updateArms(t, speaking, mv, read) {
   } else seq.g = null;
   const mix = (a, r) => [r[0] + (a[0] - r[0]) * mv, r[1] + (a[1] - r[1]) * mv], R = mix(tr, REST_R), Lh = mix(tl, REST_L), k = 1 - Math.exp(-dt * (read ? 6 : 4));
   arms.rx += (R[0] - arms.rx) * k; arms.ry += (R[1] - arms.ry) * k; arms.lx += (Lh[0] - arms.lx) * k; arms.ly += (Lh[1] - arms.ly) * k;
-  yaw += ((seq.g && seq.g.look ? 1 : 0) - yaw) * (1 - Math.exp(-dt * 3));      // head turns to the screen, then back to the class
+  yaw += ((seq.g && seq.g.look ? 1 : 0) - yaw) * (1 - Math.exp(-dt * 3));
 }
-/* ---- drawing helpers ---- */
-function svg(d) {                                                              // tiny SVG-path reader (M L C Q Z, absolute)
-  const t = d.match(/[MLCQZ]|-?\d*\.?\d+/g); ctx.beginPath(); let i = 0, c;
-  const n = () => +t[i++];
-  while (i < t.length) { if (/[MLCQZ]/.test(t[i])) c = t[i++]; if (c === "M") ctx.moveTo(n(), n()); else if (c === "L") ctx.lineTo(n(), n()); else if (c === "C") ctx.bezierCurveTo(n(), n(), n(), n(), n(), n()); else if (c === "Q") ctx.quadraticCurveTo(n(), n(), n(), n()); else if (c === "Z") ctx.closePath(); }
-}
-const shade = (h, f) => { const v = parseInt(h.slice(1), 16), c = (x) => lim(Math.round(f >= 1 ? x + (255 - x) * (f - 1) : x * f), 0, 255); return `rgb(${c((v >> 16) & 255)},${c((v >> 8) & 255)},${c(v & 255)})`; };
-const fillStroke = (fill, stroke, lw) => { if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); } };
-function limb(x0, y0, x1, y1, w0, w1, fill, edge) {                            // a tapered sleeve / trouser leg
+
+function limb(c, x0, y0, x1, y1, w0, w1, fill, edge) {
   const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
   const shape = (e) => {
-    ctx.beginPath(); ctx.moveTo(x0 + nx * (w0 / 2 + e), y0 + ny * (w0 / 2 + e)); ctx.lineTo(x1 + nx * (w1 / 2 + e), y1 + ny * (w1 / 2 + e)); ctx.lineTo(x1 - nx * (w1 / 2 + e), y1 - ny * (w1 / 2 + e)); ctx.lineTo(x0 - nx * (w0 / 2 + e), y0 - ny * (w0 / 2 + e)); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.arc(x0, y0, w0 / 2 + e, 0, 7); ctx.fill(); ctx.beginPath(); ctx.arc(x1, y1, w1 / 2 + e, 0, 7); ctx.fill();
+    c.beginPath(); c.moveTo(x0 + nx * (w0 / 2 + e), y0 + ny * (w0 / 2 + e)); c.lineTo(x1 + nx * (w1 / 2 + e), y1 + ny * (w1 / 2 + e)); c.lineTo(x1 - nx * (w1 / 2 + e), y1 - ny * (w1 / 2 + e)); c.lineTo(x0 - nx * (w0 / 2 + e), y0 - ny * (w0 / 2 + e)); c.closePath(); c.fill();
+    c.beginPath(); c.arc(x0, y0, w0 / 2 + e, 0, 7); c.fill(); c.beginPath(); c.arc(x1, y1, w1 / 2 + e, 0, 7); c.fill();
   };
-  ctx.fillStyle = edge; shape(2.4); ctx.fillStyle = fill; shape(0);
+  c.fillStyle = edge; shape(2.4); c.fillStyle = fill; shape(0);
 }
-function hand(hx, hy, ux, uy, side, o, grip) {                                 // a hand with fingers and a thumb (open palm, or a fist around the pointer)
-  ctx.save(); ctx.translate(hx, hy); ctx.rotate(Math.atan2(uy, ux));
-  const sk = o.skin, ed = shade(sk, 0.76); ctx.fillStyle = sk; ctx.strokeStyle = ed; ctx.lineWidth = 2; ctx.lineJoin = "round";
-  rr(ctx, -9, -12, 27, 24, 9); fillStroke(sk, ed, 2);
-  if (grip) { for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.ellipse(17, -9 + k * 6, 7, 4.2, 0, 0, 7); fillStroke(sk, ed, 1.6); } }
-  else { [15, 18, 17, 13].forEach((len, k) => { rr(ctx, 14, -12 + k * 7, len, 7, 3.5); fillStroke(sk, ed, 1.6); }); }
-  ctx.save(); ctx.translate(0, -side * 12); ctx.rotate(-0.6 * side); rr(ctx, 0, -4.5, 17, 9, 4.5); fillStroke(sk, ed, 1.6); ctx.restore();
-  ctx.restore();
+function hand(c, hx, hy, ux, uy, side, o, grip) {
+  c.save(); c.translate(hx, hy); c.rotate(Math.atan2(uy, ux));
+  const sk = o.skin, ed = shade(sk, 0.76); c.lineWidth = 2; c.lineJoin = "round";
+  rr(c, -9, -12, 27, 24, 9); fillStrokeOn(c, sk, ed, 2);
+  if (grip) { for (let k = 0; k < 4; k++) { c.beginPath(); c.ellipse(17, -9 + k * 6, 7, 4.2, 0, 0, 7); fillStrokeOn(c, sk, ed, 1.6); } }
+  else { [15, 18, 17, 13].forEach((len, k) => { rr(c, 14, -12 + k * 7, len, 7, 3.5); fillStrokeOn(c, sk, ed, 1.6); }); }
+  c.save(); c.translate(0, -side * 12); c.rotate(-0.6 * side); rr(c, 0, -4.5, 17, 9, 4.5); fillStrokeOn(c, sk, ed, 1.6); c.restore();
+  c.restore();
 }
 
-/* ---- who the teacher is ---- */
-const LOOKS = {
-  teacher:   { f: 1, skin: "#e6b48c", hair: "#2a1a14", hs: "long", top: "#2b3f73", top2: "#1f2f58", under: "#f7f4ef", tie: null, pants: "#2b2f3a", shoes: "#2a1d18", cuff: "#f7f4ef", glasses: "#7a2f3a", lip: "#c35a63", suit: 1, pearls: 1 },
-  principal: { f: 0, skin: "#dcac84", hair: "#a3a3a8", hs: "short", top: "#2b2d3a", top2: "#1d1f2a", under: "#f4f4f4", tie: "#b8932f", pants: "#23252e", shoes: "#16110d", cuff: "#f4f4f4", glasses: "#2a2a30", lip: "#b3665c", suit: 1, stache: 1 },
-  scientist: { f: 0, skin: "#e8bd96", hair: "#4a3526", hs: "curly", top: "#f3f3f3", top2: "#d3d8df", under: "#3b6ea5", tie: null, pants: "#3a3f4d", shoes: "#2a2a2a", cuff: "#3b6ea5", glasses: "#2a2a30", lip: "#b9655f", suit: 1 },
-  farmer:    { f: 0, skin: "#c98f64", hair: "#2e211b", hs: "short", top: "#4d8a4a", top2: "#3d6e3b", under: null, pants: "#cdbf94", shoes: "#6b4423", lip: "#a9584c", hat: "straw", stache: 1 },
-  cricketer: { f: 0, skin: "#d6a078", hair: "#1f1612", hs: "short", top: "#2d6bd6", top2: "#1f4fa8", under: null, pants: "#f0f0f0", shoes: "#ffffff", cuff: "#ffffff", lip: "#b05a52", hat: "cap" },
-};
-const LOOK_DEFAULT = { f: 1, skin: "#e2ad85", hair: "#3a2a22", hs: "bob", top: "#6a4c93", top2: "#4f3573", under: "#f6f2ee", tie: null, pants: "#3a3f50", shoes: "#2a1d18", cuff: "#f6f2ee", lip: "#c05a64", suit: 1 };
-
-function drawBackHair(o) {
-  if (o.hs !== "long" && o.hs !== "bob") return;
-  const d = o.hs === "long" ? "M 264 160 C 232 204 232 290 252 336 C 278 348 302 326 306 296 L 334 296 C 338 326 362 348 388 336 C 408 290 408 204 376 160 C 366 116 274 116 264 160 Z"
-                            : "M 264 160 C 240 196 240 250 256 280 C 280 290 300 276 306 262 L 334 262 C 340 276 360 290 384 280 C 400 250 400 196 376 160 C 366 116 274 116 264 160 Z";
-  svg(d); fillStroke(shade(o.hair, 0.85), shade(o.hair, 0.6), 2);
+/* ================= unified seamless hair + body + head rendering ================= */
+function drawBackHair(c, o) {
+  const hd = shade(o.hair, 0.58), hb = shade(o.hair, 0.84);
+  if (o.hs === "long") {
+    // Full flowing hair behind neck and shoulders — rounded organic wave ends, never notched or boxy
+    svgOn(c, "M 256 150 C 232 192 228 286 242 346 C 254 362 276 356 290 342 C 306 334 334 334 350 342 C 364 356 386 362 398 346 C 412 286 408 192 384 150 C 370 100 270 100 256 150 Z");
+    fillStrokeOn(c, hb, hd, 2);
+  } else if (o.hs === "bob") {
+    svgOn(c, "M 258 148 C 236 188 236 254 254 282 C 272 292 294 284 320 282 C 346 284 368 292 386 282 C 404 254 404 188 382 148 C 368 100 272 100 258 148 Z");
+    fillStrokeOn(c, hb, hd, 2);
+  } else if (o.hs === "ponytail") {
+    // Sleek ponytail sweeping behind left shoulder
+    svgOn(c, "M 294 142 C 256 156 226 218 228 296 C 230 326 244 342 256 334 C 266 314 268 266 284 214 Z");
+    fillStrokeOn(c, hb, hd, 2);
+    c.fillStyle = o.top || "#ff7a1a"; c.beginPath(); c.ellipse(278, 152, 11, 7, -0.5, 0, 7); c.fill();
+  } else if (o.hs === "bun") {
+    c.beginPath(); c.arc(320, 90, 32, 0, 7); fillStrokeOn(c, hb, hd, 2);
+    c.strokeStyle = "rgba(255,255,255,.15)"; c.lineWidth = 2.5;
+    c.beginPath(); c.arc(320, 90, 20, 0.2, 2.8); c.stroke();
+  } else if (o.hs === "braid") {
+    svgOn(c, "M 262 152 C 242 190 242 246 258 274 C 278 282 362 282 382 274 C 398 246 398 190 378 152 C 366 102 274 102 262 152 Z");
+    fillStrokeOn(c, hb, hd, 2);
+  } else if (o.hs === "curly") {
+    // Unified scalloped curly silhouette behind head (no internal circles with outlines)
+    svgOn(c, "M 254 228 C 232 214 230 182 246 164 C 236 140 250 112 274 106 C 282 84 308 76 324 84 C 344 74 368 86 374 108 C 396 116 406 144 394 166 C 410 184 408 216 386 228 C 378 260 354 274 320 274 C 286 274 262 260 254 228 Z");
+    fillStrokeOn(c, hb, hd, 2);
+  }
 }
-function drawLegs(o) {
+
+function drawFrontHair(c, o) {
+  const hd = shade(o.hair, 0.62);
+  if (o.hs === "long") {
+    // ONE single continuous path from left cheek lock -> crown -> right cheek lock -> inner parting hairline (NO cut line at y=192!)
+    svgOn(c, "M 250 286 C 240 236 242 172 256 136 C 270 100 296 92 322 92 C 350 92 374 102 386 136 C 400 172 400 236 390 286 C 380 264 378 228 378 192 C 378 164 364 142 338 134 C 322 148 290 148 268 168 C 262 178 262 212 262 240 C 262 260 258 274 250 286 Z");
+    fillStrokeOn(c, o.hair, hd, 1.8);
+    // Soft glossy hair highlight wave along crown & side lock
+    c.strokeStyle = "rgba(255,255,255,.15)"; c.lineWidth = 3.5;
+    c.beginPath(); c.moveTo(282, 112); c.bezierCurveTo(312, 98, 350, 102, 372, 130); c.stroke();
+    c.beginPath(); c.moveTo(256, 174); c.quadraticCurveTo(250, 224, 254, 266); c.moveTo(384, 174); c.quadraticCurveTo(390, 224, 386, 266); c.stroke();
+  } else if (o.hs === "bob") {
+    // ONE continuous sleek bob framing the cheeks and curving neatly under
+    svgOn(c, "M 258 274 C 242 232 242 170 256 136 C 270 102 296 94 322 94 C 348 94 372 104 384 136 C 398 170 398 232 382 274 C 370 258 376 220 376 190 C 376 162 362 140 338 134 C 322 148 290 148 268 168 C 262 180 264 220 270 258 Z");
+    fillStrokeOn(c, o.hair, hd, 1.8);
+    c.strokeStyle = "rgba(255,255,255,.14)"; c.lineWidth = 3.5;
+    c.beginPath(); c.moveTo(284, 112); c.bezierCurveTo(312, 100, 348, 104, 370, 130); c.stroke();
+  } else if (o.hs === "ponytail" || o.hs === "bun" || o.hs === "braid") {
+    // Sleek pulled-back crown + soft temple locks in one continuous path
+    svgOn(c, "M 254 198 C 248 142 274 96 320 96 C 366 96 392 142 386 198 C 380 166 364 140 336 134 C 322 146 296 146 276 154 C 264 162 258 178 254 198 Z");
+    fillStrokeOn(c, o.hair, hd, 1.8);
+    c.strokeStyle = "rgba(255,255,255,.14)"; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(282, 114); c.bezierCurveTo(312, 102, 346, 104, 368, 128); c.stroke();
+  } else if (o.hs === "curly") {
+    // Cohesive curly front hairline with soft inner curl arcs (zero floating spheres!)
+    svgOn(c, "M 254 196 C 244 176 248 146 266 132 C 272 108 296 94 320 98 C 344 94 368 108 374 132 C 392 146 396 176 386 196 C 378 164 358 144 334 142 C 320 150 298 150 282 144 C 266 150 258 168 254 196 Z");
+    fillStrokeOn(c, o.hair, hd, 1.6);
+    c.strokeStyle = shade(o.hair, 1.25); c.lineWidth = 2.2;
+    for (const [cx, cy, r] of [[282, 128, 10], [312, 116, 11], [344, 120, 10], [364, 140, 9]]) {
+      c.beginPath(); c.arc(cx, cy, r, 0.4, 2.7); c.stroke();
+    }
+  } else if (o.hs === "quiff") {
+    // Stylish modern male parted quiff with integrated sideburns
+    svgOn(c, "M 254 196 C 248 142 268 96 318 90 C 356 86 388 112 386 196 C 380 162 368 140 348 134 C 324 144 288 136 270 152 C 262 162 258 178 254 196 Z");
+    fillStrokeOn(c, o.hair, hd, 1.6);
+    c.strokeStyle = "rgba(255,255,255,.14)"; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(278, 114); c.quadraticCurveTo(318, 96, 362, 114); c.stroke();
+  } else {
+    // Neat classic short hair with integrated temple sideburns
+    svgOn(c, "M 254 196 C 248 134 282 100 320 100 C 360 100 392 134 386 196 C 378 160 362 140 336 136 C 310 134 274 146 254 196 Z");
+    fillStrokeOn(c, o.hair, hd, 1.6);
+  }
+}
+
+function drawShoulderHair(c, o) {
+  // Natural front-of-shoulder drape for long / braid styles, starting cleanly behind the chin/jawline
+  const hd = shade(o.hair, 0.62);
+  if (o.hs === "long") {
+    svgOn(c, "M 250 264 C 244 294 248 326 266 346 C 276 330 278 298 274 268 Z");
+    fillStrokeOn(c, o.hair, hd, 1.4);
+    svgOn(c, "M 390 264 C 396 294 392 326 374 346 C 364 330 362 298 366 268 Z");
+    fillStrokeOn(c, o.hair, hd, 1.4);
+  } else if (o.hs === "braid") {
+    for (let k = 0; k < 5; k++) {
+      const bx = 264 - k * 3, by = 264 + k * 19;
+      c.beginPath(); c.ellipse(bx, by, 12 - k * 0.8, 13, 0.18, 0, 7);
+      fillStrokeOn(c, o.hair, hd, 1.5);
+    }
+    c.fillStyle = o.top || "#ff7a1a"; c.beginPath(); c.ellipse(250, 352, 8, 5, 0.2, 0, 7); c.fill();
+  }
+}
+
+function drawLegs(c, o) {
   for (const side of [-1, 1]) {
     const hx = 320 + side * 25, kx = hx + side * 7, ax = kx + side * 3;
-    limb(hx, 470, kx, 585, 46, 41, o.pants, shade(o.pants, 0.55)); limb(kx, 585, ax, 660, 41, 35, o.pants, shade(o.pants, 0.55));
-    ctx.strokeStyle = shade(o.pants, 0.78); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(hx, 540); ctx.lineTo(ax, 650); ctx.stroke();      // crease
-    const x0 = side > 0 ? ax - 14 : ax - 34; rr(ctx, x0, 650, 48, 20, 9); fillStroke(o.shoes, shade(o.shoes, 0.5), 2);                     // shoe
-    ctx.fillStyle = "rgba(255,255,255,.18)"; rr(ctx, x0 + 8, 654, 22, 5, 2.5); ctx.fill();
-    ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x0 + 2, 665, 44, 4);                                                                   // sole
+    limb(c, hx, 470, kx, 585, 46, 41, o.pants, shade(o.pants, 0.55));
+    limb(c, kx, 585, ax, 660, 41, 35, o.pants, shade(o.pants, 0.55));
+    c.strokeStyle = shade(o.pants, 0.78); c.lineWidth = 2; c.beginPath(); c.moveTo(hx, 540); c.lineTo(ax, 650); c.stroke();
+    const x0 = side > 0 ? ax - 14 : ax - 34; rr(c, x0, 650, 48, 20, 9); fillStrokeOn(c, o.shoes, shade(o.shoes, 0.5), 2);
+    c.fillStyle = "rgba(255,255,255,.18)"; rr(c, x0 + 8, 654, 22, 5, 2.5); c.fill();
+    c.fillStyle = "rgba(0,0,0,.35)"; c.fillRect(x0 + 2, 665, 44, 4);
   }
-}
-function drawNeck(o) { svg("M 298 236 L 342 236 L 347 302 L 293 302 Z"); fillStroke(shade(o.skin, 0.94), null); ctx.fillStyle = "rgba(0,0,0,.16)"; ctx.beginPath(); ctx.ellipse(320, 262, 32, 14, 0, 0, 7); ctx.fill(); }
-function drawTorso(o, br) {
-  const gr = ctx.createLinearGradient(236, 0, 404, 0); gr.addColorStop(0, shade(o.top, 0.86)); gr.addColorStop(0.5, shade(o.top, 1.07)); gr.addColorStop(1, shade(o.top, 0.84));
-  const body = `M 256 ${288 + br} Q 232 ${292 + br} 236 322 C 238 400 250 452 246 488 L 394 488 C 390 452 402 400 404 322 Q 408 ${292 + br} 384 ${288 + br} Z`;
-  svg(body); fillStroke(gr, shade(o.top, 0.5), 3);
-  for (const sx of [262, 378]) { ctx.beginPath(); ctx.arc(sx, 306 + br, 27, 0, 7); ctx.fillStyle = shade(o.top, 1.02); ctx.fill(); }          // padded shoulders
-  if (o.suit) {
-    svg(`M 296 ${288 + br} L 344 ${288 + br} L 320 364 Z`); fillStroke(o.under, shade(o.under, 0.8), 1.5);                                  // shirt / blouse V
-    if (o.tie) {
-      svg("M 311 300 L 329 300 L 326 316 L 314 316 Z"); fillStroke(o.tie, shade(o.tie, 0.6), 1.5);                                         // tie knot
-      svg("M 313 316 L 327 316 L 337 432 L 320 452 L 303 432 Z"); fillStroke(o.tie, shade(o.tie, 0.6), 1.5);
-      ctx.strokeStyle = shade(o.tie, 1.25); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(317, 326); ctx.lineTo(312, 424); ctx.stroke();
-    }
-    if (o.pearls) { for (let k = 0; k < 9; k++) { const a = (k / 8) * Math.PI, px = 294 + 52 * (k / 8), py = 300 + br + Math.sin(a) * 34; ctx.beginPath(); ctx.arc(px, py, 3.4, 0, 7); fillStroke("#f6f1e8", "#cfc6b6", 1); } }
-    svg(`M 270 ${292 + br} L 298 ${288 + br} L 324 366 L 286 402 Z`); fillStroke(o.top2, shade(o.top, 0.45), 2);                                 // lapels
-    svg(`M 370 ${292 + br} L 342 ${288 + br} L 316 366 L 354 402 Z`); fillStroke(o.top2, shade(o.top, 0.45), 2);
-    ctx.strokeStyle = "rgba(0,0,0,.28)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(320, 410); ctx.lineTo(320, 488); ctx.stroke();
-    ctx.fillStyle = "#101014"; for (const by of [440, 470]) { ctx.beginPath(); ctx.arc(331, by, 5.5, 0, 7); ctx.fill(); }
-    svg("M 352 352 L 376 349 L 376 362 L 352 365 Z"); fillStroke("#ffffff", "rgba(0,0,0,.2)", 1);                                           // pocket square
-    ctx.strokeStyle = "rgba(0,0,0,.14)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(262, 420); ctx.quadraticCurveTo(300, 432, 316, 482); ctx.moveTo(378, 420); ctx.quadraticCurveTo(340, 432, 324, 482); ctx.stroke();   // coat folds
-  } else {                                                                      // casual shirt / jersey
-    ctx.strokeStyle = shade(o.top, 0.6); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(320, 294 + br, 22, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
-    if (o.hat === "cap") { ctx.fillStyle = "#ffffff"; ctx.fillRect(238, 330, 166, 7); ctx.fillRect(238, 346, 166, 4); }
-    else { ctx.strokeStyle = "rgba(0,0,0,.25)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(320, 316); ctx.lineTo(320, 484); ctx.stroke(); ctx.fillStyle = "rgba(0,0,0,.35)"; for (const by of [340, 390, 440]) { ctx.beginPath(); ctx.arc(320, by, 3.4, 0, 7); ctx.fill(); } }
-  }
-}
-function drawHead(o, open, amp, t, yw) {                                       // face centred at (320, 190), about 125 px wide
-  const sk = o.skin, skD = shade(sk, 0.8), hairD = shade(o.hair, 0.7), gx = yw * 4, mth = 242;
-  ctx.save(); ctx.translate(320 + yw * 6, 0); ctx.scale(1 - 0.05 * yw, 1); ctx.translate(-320, 0);
-  for (const ex of [258, 382]) { ctx.beginPath(); ctx.ellipse(ex, 198, 9, 14, 0, 0, 7); fillStroke(sk, skD, 2); ctx.beginPath(); ctx.ellipse(ex + (ex < 320 ? 1 : -1), 199, 4, 8, 0, 0, 7); ctx.fillStyle = shade(sk, 0.86); ctx.fill(); }
-  if (o.f) { for (const ex of [258, 382]) { ctx.beginPath(); ctx.arc(ex, 216, 3.6, 0, 7); fillStroke("#e5c25b", "#a98a2c", 1); } }               // earrings
-  const FACE = "M 320 116 C 368 116 386 154 384 194 C 382 238 358 270 320 274 C 282 270 258 238 256 194 C 254 154 272 116 320 116 Z";
-  const fg = ctx.createRadialGradient(312, 176, 12, 320, 200, 110); fg.addColorStop(0, shade(sk, 1.12)); fg.addColorStop(1, shade(sk, 0.96));
-  svg(FACE); fillStroke(fg, skD, 2.4);
-  ctx.fillStyle = o.f ? "rgba(224,96,104,.2)" : "rgba(210,100,90,.12)"; for (const cx of [284, 356]) { ctx.beginPath(); ctx.ellipse(cx, 226, 15, 9, 0, 0, 7); ctx.fill(); }   // cheeks
-  const blink = t % 4.2 < 0.14;
-  for (const ex of [296, 344]) {                                               // eyes
-    const eye = `M ${ex - 13} 190 Q ${ex} 177 ${ex + 13} 190 Q ${ex} 200 ${ex - 13} 190 Z`;
-    if (blink) { ctx.strokeStyle = hairD; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(ex - 13, 190); ctx.quadraticCurveTo(ex, 197, ex + 13, 190); ctx.stroke(); }
-    else {
-      svg(eye); ctx.fillStyle = "#fbfbf8"; ctx.fill(); ctx.save(); svg(eye); ctx.clip();
-      ctx.beginPath(); ctx.arc(ex + gx, 190, 6.6, 0, 7); ctx.fillStyle = o.f ? "#4a2c1b" : "#3a2417"; ctx.fill(); ctx.beginPath(); ctx.arc(ex + gx, 190, 3.2, 0, 7); ctx.fillStyle = "#0e0a08"; ctx.fill();
-      ctx.beginPath(); ctx.arc(ex + gx - 2, 187.5, 1.8, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); ctx.restore();
-      ctx.strokeStyle = hairD; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(ex - 13, 190); ctx.quadraticCurveTo(ex, 176, ex + 13, 190); ctx.stroke();
-      if (o.f) { ctx.lineWidth = 2; const s = ex < 320 ? -1 : 1; for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.moveTo(ex + s * (9 + k * 2), 183 + k * 2); ctx.lineTo(ex + s * (15 + k * 2), 179 + k * 3); ctx.stroke(); } }
-    }
-    ctx.strokeStyle = o.hair === "#a3a3a8" ? "#6e6e74" : o.hair; ctx.lineWidth = o.f ? 3.4 : 5.4; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(ex - 15, 171 - amp * 3); ctx.quadraticCurveTo(ex, 163 - amp * 5, ex + 15, 169 - amp * 3); ctx.stroke();
-  }
-  ctx.strokeStyle = shade(sk, 0.7); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(320, 196); ctx.quadraticCurveTo(313, 216, 309, 222); ctx.quadraticCurveTo(320, 228, 331, 222); ctx.stroke();   // nose
-  ctx.fillStyle = "rgba(0,0,0,.25)"; for (const nx of [313, 327]) { ctx.beginPath(); ctx.ellipse(nx, 223, 2.4, 1.6, 0, 0, 7); ctx.fill(); }
-  const oh = Math.min(open * 17 * +$("tstrength").value, 24), lipC = o.lip, lipD = shade(o.lip, 0.72);                // mouth: real lips that open
-  if (oh > 1.2) {
-    svg(`M 301 ${mth} Q 320 ${mth - 1} 339 ${mth} Q 320 ${mth + 2 * oh} 301 ${mth} Z`); ctx.fillStyle = "#4a1018"; ctx.fill();
-    ctx.save(); ctx.clip(); ctx.fillStyle = "#fafafa"; ctx.fillRect(300, mth - 1, 40, Math.min(oh * 0.55, 8)); ctx.fillStyle = "#c9565f"; ctx.beginPath(); ctx.ellipse(320, mth + oh * 1.5, 11, oh * 0.5, 0, 0, 7); ctx.fill(); ctx.restore();
-  }
-  svg(`M 301 ${mth} Q 311 ${mth - 12} 320 ${mth - 8} Q 329 ${mth - 12} 339 ${mth} Q 320 ${mth + 2} 301 ${mth} Z`); fillStroke(lipC, lipD, 1.5);                      // upper lip
-  svg(`M 301 ${mth} Q 320 ${mth + 2 * oh + 2} 339 ${mth} Q 320 ${mth + 2 * oh + 17} 301 ${mth} Z`); fillStroke(shade(lipC, 1.08), lipD, 1.5);                 // lower lip
-  ctx.strokeStyle = lipD; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(299, mth - 1); ctx.quadraticCurveTo(296, mth - 4, 295, mth - 6); ctx.moveTo(341, mth - 1); ctx.quadraticCurveTo(344, mth - 4, 345, mth - 6); ctx.stroke();
-  if (o.stache) { svg(`M 292 ${mth - 8} Q 306 ${mth - 22} 320 ${mth - 14} Q 334 ${mth - 22} 348 ${mth - 8} Q 334 ${mth - 8} 320 ${mth - 9} Q 306 ${mth - 8} 292 ${mth - 8} Z`); fillStroke(o.hair, hairD, 1.5); }
-  if (o.hs === "long" || o.hs === "bob") {                                      // hair: side parting + locks that frame the face
-    svg("M 252 192 C 242 128 282 98 322 98 C 364 98 398 128 388 192 C 382 162 366 142 340 136 C 328 154 292 152 268 172 C 260 178 255 186 252 192 Z"); fillStroke(o.hair, hairD, 1.5);
-    svg("M 252 192 C 247 222 250 252 266 276 C 272 252 270 222 272 190 Z"); fillStroke(o.hair, hairD, 1.2); svg("M 388 192 C 393 222 390 252 374 276 C 368 252 370 222 368 190 Z"); fillStroke(o.hair, hairD, 1.2);
-    ctx.strokeStyle = "rgba(255,255,255,.14)"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(282, 114); ctx.bezierCurveTo(312, 100, 352, 104, 374, 132); ctx.stroke();
-  } else if (o.hs === "curly") {
-    ctx.fillStyle = o.hair; for (const [cx, cy, r] of [[268, 150, 18], [284, 126, 18], [306, 112, 19], [330, 108, 19], [352, 112, 19], [372, 128, 18], [384, 152, 17], [262, 176, 12], [380, 176, 12]]) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill(); }
-    svg("M 262 172 C 262 130 290 118 322 118 C 354 118 382 130 380 172 C 366 150 340 144 322 144 C 300 144 276 150 262 172 Z"); fillStroke(o.hair, null);
-  } else {
-    svg("M 254 184 C 250 128 284 102 322 102 C 362 102 392 128 386 184 C 378 156 360 140 336 138 C 312 136 276 146 254 184 Z"); fillStroke(o.hair, hairD, 1.5);
-    svg("M 256 184 C 254 196 255 206 258 212 L 262 190 Z"); fillStroke(o.hair, null); svg("M 384 184 C 386 196 385 206 382 212 L 378 190 Z"); fillStroke(o.hair, null);
-  }
-  if (o.glasses) {                                                              // glasses
-    ctx.strokeStyle = o.glasses; ctx.lineWidth = 3; for (const ex of [296, 344]) { rr(ctx, ex - 19, 174, 38, 29, 11); ctx.fillStyle = "rgba(190,215,255,.13)"; ctx.fill(); ctx.stroke(); }
-    ctx.beginPath(); ctx.moveTo(315, 186); ctx.quadraticCurveTo(320, 182, 325, 186); ctx.moveTo(277, 186); ctx.lineTo(259, 183); ctx.moveTo(363, 186); ctx.lineTo(381, 183); ctx.stroke();
-  }
-  if (o.hat === "straw") { svg("M 214 128 C 214 110 426 110 426 128 C 426 146 214 146 214 128 Z"); fillStroke("#e9c36a", "#b88f2c", 3); svg("M 262 126 C 262 66 378 66 378 126 Z"); fillStroke("#e9c36a", "#b88f2c", 3); ctx.fillStyle = "#8a5a2b"; ctx.fillRect(264, 108, 112, 9); }
-  if (o.hat === "cap") { svg("M 256 138 C 256 78 384 78 384 138 Z"); fillStroke("#4aa3ff", "#1f4fa0", 3); svg("M 250 138 C 280 150 360 150 390 138 C 392 146 380 158 320 158 C 262 158 248 146 250 138 Z"); fillStroke("#2f7fd8", "#1f4fa0", 3); ctx.beginPath(); ctx.arc(320, 84, 4.5, 0, 7); ctx.fillStyle = "#1f4fa0"; ctx.fill(); }
-  ctx.restore();
 }
 
+function drawNeck(c, o) {
+  svgOn(c, "M 298 236 L 342 236 L 347 302 L 293 302 Z");
+  fillStrokeOn(c, shade(o.skin, 0.94), null);
+  c.fillStyle = "rgba(0,0,0,.16)"; c.beginPath(); c.ellipse(320, 262, 32, 14, 0, 0, 7); c.fill();
+}
+
+function drawTorso(c, o, br) {
+  const gr = c.createLinearGradient(236, 0, 404, 0); gr.addColorStop(0, shade(o.top, 0.86)); gr.addColorStop(0.5, shade(o.top, 1.07)); gr.addColorStop(1, shade(o.top, 0.84));
+  const body = `M 256 ${288 + br} Q 232 ${292 + br} 236 322 C 238 400 250 452 246 488 L 394 488 C 390 452 402 400 404 322 Q 408 ${292 + br} 384 ${288 + br} Z`;
+  svgOn(c, body); fillStrokeOn(c, gr, shade(o.top, 0.5), 3);
+  for (const sx of [262, 378]) { c.beginPath(); c.arc(sx, 306 + br, 27, 0, 7); c.fillStyle = shade(o.top, 1.02); c.fill(); }
+  if (o.suit) {
+    svgOn(c, `M 296 ${288 + br} L 344 ${288 + br} L 320 364 Z`); fillStrokeOn(c, o.under, shade(o.under, 0.8), 1.5);
+    if (o.tie) {
+      svgOn(c, "M 311 300 L 329 300 L 326 316 L 314 316 Z"); fillStrokeOn(c, o.tie, shade(o.tie, 0.6), 1.5);
+      svgOn(c, "M 313 316 L 327 316 L 337 432 L 320 452 L 303 432 Z"); fillStrokeOn(c, o.tie, shade(o.tie, 0.6), 1.5);
+      c.strokeStyle = shade(o.tie, 1.25); c.lineWidth = 2; c.beginPath(); c.moveTo(317, 326); c.lineTo(312, 424); c.stroke();
+    }
+    if (o.pearls) { for (let k = 0; k < 9; k++) { const a = (k / 8) * Math.PI, px = 294 + 52 * (k / 8), py = 300 + br + Math.sin(a) * 34; c.beginPath(); c.arc(px, py, 3.4, 0, 7); fillStrokeOn(c, "#f6f1e8", "#cfc6b6", 1); } }
+    svgOn(c, `M 270 ${292 + br} L 298 ${288 + br} L 324 366 L 286 402 Z`); fillStrokeOn(c, o.top2, shade(o.top, 0.45), 2);
+    svgOn(c, `M 370 ${292 + br} L 342 ${288 + br} L 316 366 L 354 402 Z`); fillStrokeOn(c, o.top2, shade(o.top, 0.45), 2);
+    c.strokeStyle = "rgba(0,0,0,.28)"; c.lineWidth = 3; c.beginPath(); c.moveTo(320, 410); c.lineTo(320, 488); c.stroke();
+    c.fillStyle = "#101014"; for (const by of [440, 470]) { c.beginPath(); c.arc(331, by, 5.5, 0, 7); c.fill(); }
+    svgOn(c, "M 352 352 L 376 349 L 376 362 L 352 365 Z"); fillStrokeOn(c, "#ffffff", "rgba(0,0,0,.2)", 1);
+    c.strokeStyle = "rgba(0,0,0,.14)"; c.lineWidth = 2; c.beginPath(); c.moveTo(262, 420); c.quadraticCurveTo(300, 432, 316, 482); c.moveTo(378, 420); c.quadraticCurveTo(340, 432, 324, 482); c.stroke();
+  } else {
+    c.strokeStyle = shade(o.top, 0.6); c.lineWidth = 3; c.beginPath(); c.arc(320, 294 + br, 22, 0.1 * Math.PI, 0.9 * Math.PI); c.stroke();
+    if (o.hat === "cap") { c.fillStyle = "#ffffff"; c.fillRect(238, 330, 166, 7); c.fillRect(238, 346, 166, 4); }
+    else { c.strokeStyle = "rgba(0,0,0,.25)"; c.lineWidth = 2; c.beginPath(); c.moveTo(320, 316); c.lineTo(320, 484); c.stroke(); c.fillStyle = "rgba(0,0,0,.35)"; for (const by of [340, 390, 440]) { c.beginPath(); c.arc(320, by, 3.4, 0, 7); c.fill(); } }
+  }
+}
+
+function drawHead(c, o, open, amp, t, yw, mouthScale) {
+  const sk = o.skin, skD = shade(sk, 0.8), hairD = shade(o.hair, 0.65), gx = yw * 4, mth = 242;
+  c.save(); c.translate(320 + yw * 6, 0); c.scale(1 - 0.05 * yw, 1); c.translate(-320, 0);
+  for (const ex of [258, 382]) { c.beginPath(); c.ellipse(ex, 198, 9, 14, 0, 0, 7); fillStrokeOn(c, sk, skD, 2); c.beginPath(); c.ellipse(ex + (ex < 320 ? 1 : -1), 199, 4, 8, 0, 0, 7); c.fillStyle = shade(sk, 0.86); c.fill(); }
+  if (o.f) { for (const ex of [258, 382]) { c.beginPath(); c.arc(ex, 216, 3.6, 0, 7); fillStrokeOn(c, "#e5c25b", "#a98a2c", 1); } }
+  const FACE = "M 320 116 C 368 116 386 154 384 194 C 382 238 358 270 320 274 C 282 270 258 238 256 194 C 254 154 272 116 320 116 Z";
+  const fg = c.createRadialGradient(312, 176, 12, 320, 200, 110); fg.addColorStop(0, shade(sk, 1.12)); fg.addColorStop(1, shade(sk, 0.96));
+  svgOn(c, FACE); fillStrokeOn(c, fg, skD, 2.4);
+  if (o.beard) {
+    svgOn(c, "M 262 206 C 264 248 286 274 320 277 C 354 274 376 248 378 206 C 368 234 348 250 320 250 C 292 250 272 234 262 206 Z");
+    fillStrokeOn(c, shade(o.hair, 0.9), hairD, 1.2);
+  }
+  c.fillStyle = o.f ? "rgba(224,96,104,.2)" : "rgba(210,100,90,.12)"; for (const cx of [284, 356]) { c.beginPath(); c.ellipse(cx, 226, 15, 9, 0, 0, 7); c.fill(); }
+  if (o.bindi) { c.beginPath(); c.arc(320, 166, 3.3, 0, 7); c.fillStyle = o.bindi; c.fill(); }
+  const blink = t % 4.2 < 0.14;
+  for (const ex of [296, 344]) {
+    const eye = `M ${ex - 13} 190 Q ${ex} 177 ${ex + 13} 190 Q ${ex} 200 ${ex - 13} 190 Z`;
+    if (blink) { c.strokeStyle = hairD; c.lineWidth = 3; c.beginPath(); c.moveTo(ex - 13, 190); c.quadraticCurveTo(ex, 197, ex + 13, 190); c.stroke(); }
+    else {
+      svgOn(c, eye); c.fillStyle = "#fbfbf8"; c.fill(); c.save(); svgOn(c, eye); c.clip();
+      c.beginPath(); c.arc(ex + gx, 190, 6.6, 0, 7); c.fillStyle = o.f ? "#4a2c1b" : "#3a2417"; c.fill();
+      c.beginPath(); c.arc(ex + gx, 190, 3.2, 0, 7); c.fillStyle = "#0e0a08"; c.fill();
+      c.beginPath(); c.arc(ex + gx - 2, 187.5, 1.8, 0, 7); c.fillStyle = "#fff"; c.fill(); c.restore();
+      c.strokeStyle = hairD; c.lineWidth = 3; c.beginPath(); c.moveTo(ex - 13, 190); c.quadraticCurveTo(ex, 176, ex + 13, 190); c.stroke();
+      if (o.f) { c.lineWidth = 2; const s = ex < 320 ? -1 : 1; for (let k = 0; k < 3; k++) { c.beginPath(); c.moveTo(ex + s * (9 + k * 2), 183 + k * 2); c.lineTo(ex + s * (15 + k * 2), 179 + k * 3); c.stroke(); } }
+    }
+    c.strokeStyle = o.hair === "#a3a3a8" || o.hair === "#9ea2aa" ? "#6e6e74" : o.hair;
+    c.lineWidth = o.f ? 3.4 : 5.4; c.lineCap = "round"; c.beginPath(); c.moveTo(ex - 15, 171 - amp * 3); c.quadraticCurveTo(ex, 163 - amp * 5, ex + 15, 169 - amp * 3); c.stroke();
+  }
+  c.strokeStyle = shade(sk, 0.7); c.lineWidth = 3; c.beginPath(); c.moveTo(320, 196); c.quadraticCurveTo(313, 216, 309, 222); c.quadraticCurveTo(320, 228, 331, 222); c.stroke();
+  c.fillStyle = "rgba(0,0,0,.25)"; for (const nx of [313, 327]) { c.beginPath(); c.ellipse(nx, 223, 2.4, 1.6, 0, 0, 7); c.fill(); }
+  const oh = Math.min(open * 17 * (mouthScale || 1), 24), lipC = o.lip, lipD = shade(o.lip, 0.72);
+  if (oh > 1.2) {
+    svgOn(c, `M 301 ${mth} Q 320 ${mth - 1} 339 ${mth} Q 320 ${mth + 2 * oh} 301 ${mth} Z`); c.fillStyle = "#4a1018"; c.fill();
+    c.save(); c.clip(); c.fillStyle = "#fafafa"; c.fillRect(300, mth - 1, 40, Math.min(oh * 0.55, 8)); c.fillStyle = "#c9565f"; c.beginPath(); c.ellipse(320, mth + oh * 1.5, 11, oh * 0.5, 0, 0, 7); c.fill(); c.restore();
+  }
+  svgOn(c, `M 301 ${mth} Q 311 ${mth - 12} 320 ${mth - 8} Q 329 ${mth - 12} 339 ${mth} Q 320 ${mth + 2} 301 ${mth} Z`); fillStrokeOn(c, lipC, lipD, 1.5);
+  svgOn(c, `M 301 ${mth} Q 320 ${mth + 2 * oh + 2} 339 ${mth} Q 320 ${mth + 2 * oh + 17} 301 ${mth} Z`); fillStrokeOn(c, shade(lipC, 1.08), lipD, 1.5);
+  c.strokeStyle = lipD; c.lineWidth = 2; c.beginPath(); c.moveTo(299, mth - 1); c.quadraticCurveTo(296, mth - 4, 295, mth - 6); c.moveTo(341, mth - 1); c.quadraticCurveTo(344, mth - 4, 345, mth - 6); c.stroke();
+  if (o.stache) { svgOn(c, `M 292 ${mth - 8} Q 306 ${mth - 22} 320 ${mth - 14} Q 334 ${mth - 22} 348 ${mth - 8} Q 334 ${mth - 8} 320 ${mth - 9} Q 306 ${mth - 8} 292 ${mth - 8} Z`); fillStrokeOn(c, o.hair, hairD, 1.5); }
+  drawFrontHair(c, o);
+  if (o.glasses) {
+    c.strokeStyle = o.glasses; c.lineWidth = 3; for (const ex of [296, 344]) { rr(c, ex - 19, 174, 38, 29, 11); c.fillStyle = "rgba(190,215,255,.13)"; c.fill(); c.stroke(); }
+    c.beginPath(); c.moveTo(315, 186); c.quadraticCurveTo(320, 182, 325, 186); c.moveTo(277, 186); c.lineTo(259, 183); c.moveTo(363, 186); c.lineTo(381, 183); c.stroke();
+  }
+  if (o.hat === "straw") { svgOn(c, "M 214 128 C 214 110 426 110 426 128 C 426 146 214 146 214 128 Z"); fillStrokeOn(c, "#e9c36a", "#b88f2c", 3); svgOn(c, "M 262 126 C 262 66 378 66 378 126 Z"); fillStrokeOn(c, "#e9c36a", "#b88f2c", 3); c.fillStyle = "#8a5a2b"; c.fillRect(264, 108, 112, 9); }
+  if (o.hat === "cap") { svgOn(c, "M 256 138 C 256 78 384 78 384 138 Z"); fillStrokeOn(c, "#4aa3ff", "#1f4fa0", 3); svgOn(c, "M 250 138 C 280 150 360 150 390 138 C 392 146 380 158 320 158 C 262 158 248 146 250 138 Z"); fillStrokeOn(c, "#2f7fd8", "#1f4fa0", 3); c.beginPath(); c.arc(320, 84, 4.5, 0, 7); c.fillStyle = "#1f4fa0"; c.fill(); }
+  c.restore();
+}
+
+/* ================= custom uploaded photo face ================= */
+function patchColor(im, px, py) {
+  const c = document.createElement("canvas"); c.width = c.height = 1; const x = c.getContext("2d");
+  const sx = lim(px - 4, 0, Math.max(0, im.width - 8)), sy = lim(py - 4, 0, Math.max(0, im.height - 8));
+  x.drawImage(im, sx, sy, Math.min(8, im.width), Math.min(8, im.height), 0, 0, 1, 1);
+  return Array.from(x.getImageData(0, 0, 1, 1).data).slice(0, 3);
+}
+function samplePhotoSkin(im, fm) {
+  try {
+    const w = fm.w, ps = [[0, 0.55], [-0.7, -0.1], [0.7, -0.1], [0, -0.45], [-0.4, 0.35]].map(([dx, dy]) => patchColor(im, fm.x + dx * w, fm.y + dy * w));
+    const med = (i) => ps.map((p) => p[i]).sort((x, y) => x - y)[2], d = [med(0), med(1), med(2)];
+    customFace.skin = `#${d.map((v) => lim(v, 30, 245).toString(16).padStart(2, "0")).join("")}`;
+    const cs = [patchColor(im, 6, 6), patchColor(im, im.width - 6, 6), patchColor(im, 6, im.height - 6), patchColor(im, im.width - 6, im.height - 6)];
+    customFace.bgRGB = [0, 1, 2].map((i) => cs.reduce((s, v) => s + v[i], 0) / 4);
+  } catch (_) {}
+}
+function makePhotoCut() {
+  const im = customFace.img, fm = customFace.fm; if (!im || !fm) return null;
+  const w = fm.w, x0 = fm.x - 2.3 * w, y0 = fm.y - 3.1 * w, cw = 4.6 * w, ch = 4.4 * w;
+  const bgRem = $("bgrem") ? $("bgrem").checked : true;
+  const key = [x0 | 0, y0 | 0, cw | 0, bgRem, customFace.bgRGB.join()].join();
+  if (key === customFace.cutKey && customFace.cut) return customFace.cut;
+  customFace.cutKey = key;
+  const Nx = 320, Ny = Math.round((Nx * ch) / cw), c = document.createElement("canvas"); c.width = Nx; c.height = Ny; const x = c.getContext("2d");
+  x.drawImage(im, x0, y0, cw, ch, 0, 0, Nx, Ny);
+  try {
+    const id = x.getImageData(0, 0, Nx, Ny), d = id.data;
+    if (bgRem) {
+      const T2 = 46 * 46, isBg = new Uint8Array(Nx * Ny), q = new Int32Array(Nx * Ny), bg = customFace.bgRGB; let h = 0, t = 0;
+      const near = (i) => { if (d[i * 4 + 3] < 10) return false; const dr = d[i * 4] - bg[0], dg = d[i * 4 + 1] - bg[1], db = d[i * 4 + 2] - bg[2]; return dr * dr + dg * dg + db * db < T2; };
+      const push = (i) => { if (!isBg[i] && near(i)) { isBg[i] = 1; q[t++] = i; } };
+      for (let k = 0; k < Nx; k++) { push(k); push((Ny - 1) * Nx + k); }
+      for (let k = 0; k < Ny; k++) { push(k * Nx); push(k * Nx + Nx - 1); }
+      while (h < t) { const i = q[h++], px = i % Nx, py = (i / Nx) | 0; if (px > 0) push(i - 1); if (px < Nx - 1) push(i + 1); if (py > 0) push(i - Nx); if (py < Ny - 1) push(i + Nx); }
+      for (let i = 0; i < Nx * Ny; i++) if (isBg[i]) d[i * 4 + 3] = 0;
+    }
+    for (let py = 0; py < Ny; py++) for (let px = 0; px < Nx; px++) {
+      const nx = (px / Nx - 0.5) * 2, ny = (py / Ny - 0.5) * 2;
+      const fade = bgRem ? lim((1.06 - Math.hypot(nx * 0.92, ny * 0.88)) / 0.18, 0, 1) : lim((1 - Math.hypot(nx, ny)) / 0.22, 0, 1);
+      d[(py * Nx + px) * 4 + 3] *= fade;
+    }
+    x.putImageData(id, 0, 0);
+  } catch (_) {}
+  return (customFace.cut = { canvas: c, cw, ch, mx: ((fm.x - x0) / cw) * Nx, my: ((fm.y - y0) / ch) * Ny, mw: (fm.w / cw) * Nx });
+}
+function drawPhotoHead(c, open, yw) {
+  const cut = makePhotoCut(); if (!cut) return;
+  const fsz = $("fsize") ? +$("fsize").value : 1;
+  const dw = 158 * fsz, dh = (dw * cut.ch) / cut.cw;
+  const dx = 320 - dw * (cut.mx / cut.canvas.width), dy = 240 - dh * (cut.my / cut.canvas.height);
+  c.save(); c.translate(320 + yw * 6, 0); c.scale(1 - 0.05 * yw, 1); c.translate(-320, 0);
+  c.drawImage(cut.canvas, dx, dy, dw, dh);
+  const oh = Math.min(open * 16 * +$("tstrength").value, 22);
+  if (oh > 1.2) {
+    const mx = 320, my = 240, mw = Math.max(16, (cut.mw / cut.canvas.width) * dw * 0.55);
+    c.beginPath(); c.moveTo(mx - mw, my); c.quadraticCurveTo(mx, my - 2, mx + mw, my); c.quadraticCurveTo(mx, my + 2 * oh, mx - mw, my); c.closePath();
+    c.fillStyle = "#3a0e14"; c.fill();
+    c.save(); c.clip(); c.fillStyle = "#f4f4f4"; c.fillRect(mx - mw, my - 1, mw * 2, Math.min(oh * 0.45, 6)); c.restore();
+  }
+  c.restore();
+}
+function drawPhotoPreview() {
+  const fcv = $("fcv"); if (!fcv || !customFace.img) return;
+  const fc = fcv.getContext("2d"), im = customFace.img;
+  const s = Math.min(fcv.width / im.width, fcv.height / im.height), dw = im.width * s, dh = im.height * s, ox = (fcv.width - dw) / 2, oy = (fcv.height - dh) / 2;
+  fc.clearRect(0, 0, fcv.width, fcv.height); fc.drawImage(im, ox, oy, dw, dh);
+  if (customFace.fm) {
+    const fm = customFace.fm;
+    fc.strokeStyle = "#ff7a1a"; fc.lineWidth = 2;
+    fc.beginPath(); fc.arc(ox + fm.x * s, oy + fm.y * s, Math.max(4, fm.w * s * 0.5), 0, 7); fc.stroke();
+  }
+  customFace.marks.forEach((m) => { fc.fillStyle = "#ff7a1a"; fc.beginPath(); fc.arc(ox + m.x * s, oy + m.y * s, 4, 0, 7); fc.fill(); });
+}
+
+/* ================= portrait thumbnails + face gallery ================= */
+function renderPortrait(o) {
+  const c = document.createElement("canvas"); c.width = c.height = 160; const x = c.getContext("2d");
+  const bg = x.createLinearGradient(0, 0, 160, 160); bg.addColorStop(0, "#24345a"); bg.addColorStop(1, "#131c36");
+  x.fillStyle = bg; x.fillRect(0, 0, 160, 160);
+  x.save(); x.translate(80 - 320 * 0.62, 160 - 348 * 0.62); x.scale(0.62, 0.62); x.lineCap = "round"; x.lineJoin = "round";
+  drawBackHair(x, o); drawNeck(x, o); drawTorso(x, o, 0); drawHead(x, o, 0.08, 0, 1.2, 0, 1); drawShoulderHair(x, o);
+  x.restore();
+  return c.toDataURL("image/png");
+}
+
+function selectFace(id) {
+  activeFaceId = id;
+  if (L.state === "done") L.state = "idle";
+  document.querySelectorAll(".face-card").forEach((b) => b.classList.toggle("active", b.dataset.face === id));
+  const cfBox = $("customFaceBox");
+  if (id === "custom") {
+    if (cfBox) cfBox.hidden = !customFace.img;
+    if ($("tmsg") && L.state === "idle") { $("tmsg").className = ""; $("tmsg").textContent = "Custom photo face selected. Press 'Generate & Start lesson video'."; }
+    return;
+  }
+  if (cfBox) cfBox.hidden = true;
+  const f = currentFace();
+  if ($("tone") && $("tone").value !== f.tone) {
+    $("tone").value = f.tone;
+    if (window.Studio && window.Studio.invalidateLesson) window.Studio.invalidateLesson();
+  }
+  if ($("tmsg") && L.state === "idle") {
+    $("tmsg").className = "";
+    $("tmsg").textContent = `Selected ${f.name} (${f.role}). Press "Generate & Start lesson video" to create the video with this face.`;
+  }
+}
+
+function buildFaceGalleries() {
+  FACES.forEach((f) => { f.thumb = renderPortrait(f); });
+  ["faceGrid", "tfaceGrid"].forEach((gid) => {
+    const box = $(gid); if (!box) return;
+    box.innerHTML = "";
+    FACES.forEach((f) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "face-card"; b.dataset.face = f.id;
+      const im = document.createElement("img"); im.src = f.thumb; im.alt = f.name;
+      const nm = document.createElement("span"); nm.textContent = f.name;
+      const rl = document.createElement("small"); rl.textContent = f.role;
+      b.append(im, nm, rl);
+      b.onclick = () => selectFace(f.id);
+      box.append(b);
+    });
+    const up = document.createElement("button"); up.type = "button"; up.className = "face-card"; up.dataset.face = "custom";
+    const ic = document.createElement("div"); ic.className = "face-up"; ic.textContent = "+";
+    const nm = document.createElement("span"); nm.textContent = "Your Photo";
+    const rl = document.createElement("small"); rl.textContent = "Upload face";
+    up.append(ic, nm, rl);
+    up.onclick = () => {
+      if (customFace.img && activeFaceId !== "custom") selectFace("custom");
+      else if ($("faceFile")) $("faceFile").click();
+    };
+    box.append(up);
+  });
+  selectFace(activeFaceId);
+}
+
+if ($("faceFile")) {
+  $("faceFile").onchange = () => {
+    const f = $("faceFile").files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      const im = new Image();
+      im.onload = () => {
+        customFace.img = im; customFace.marks = []; customFace.cut = null;
+        // Default mouth position so it works immediately even without clicking corners
+        customFace.fm = { x: im.width * 0.5, y: im.height * 0.62, w: im.width * 0.18 };
+        samplePhotoSkin(im, customFace.fm);
+        activeFaceId = "custom";
+        document.querySelectorAll('.face-card[data-face="custom"]').forEach((card) => {
+          const old = card.querySelector(".face-up, img");
+          const ti = document.createElement("img"); ti.src = rd.result; ti.alt = "Your photo";
+          if (old) old.replaceWith(ti);
+        });
+        selectFace("custom"); drawPhotoPreview();
+      };
+      im.src = rd.result;
+    };
+    rd.readAsDataURL(f); $("faceFile").value = "";
+  };
+}
+if ($("changePhoto")) $("changePhoto").onclick = () => { if ($("faceFile")) $("faceFile").click(); };
+if ($("fcv")) {
+  $("fcv").onclick = (ev) => {
+    if (!customFace.img) return;
+    const r = $("fcv").getBoundingClientRect(), im = customFace.img;
+    const s = Math.min($("fcv").width / im.width, $("fcv").height / im.height), dw = im.width * s, dh = im.height * s, ox = ($("fcv").width - dw) / 2, oy = ($("fcv").height - dh) / 2;
+    const cx = ((ev.clientX - r.left) * $("fcv").width) / r.width, cy = ((ev.clientY - r.top) * $("fcv").height) / r.height;
+    const ix = lim((cx - ox) / s, 0, im.width), iy = lim((cy - oy) / s, 0, im.height);
+    if (customFace.marks.length >= 2) customFace.marks = [];
+    customFace.marks.push({ x: ix, y: iy });
+    if (customFace.marks.length === 2) {
+      const [a, b] = customFace.marks;
+      customFace.fm = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: Math.max(12, Math.hypot(b.x - a.x, b.y - a.y)) };
+      customFace.cut = null; samplePhotoSkin(im, customFace.fm);
+    }
+    drawPhotoPreview();
+  };
+}
+if ($("resetMouth")) $("resetMouth").onclick = () => { if (!customFace.img) return; customFace.marks = []; customFace.fm = { x: customFace.img.width * 0.5, y: customFace.img.height * 0.62, w: customFace.img.width * 0.18 }; customFace.cut = null; drawPhotoPreview(); };
+if ($("bgrem")) $("bgrem").onchange = () => { customFace.cut = null; };
+
+/* ================= figure + laser pointer ================= */
 function arm(side, sx, sy, tx, ty, o, device) {
-  const dx = side * (tx - sx), dy = ty - sy;                                   // mirrored: "outward" is +x for both arms
+  const dx = side * (tx - sx), dy = ty - sy;
   const bend = (d) => Math.acos(lim((ARM1 * ARM1 + d * d - ARM2 * ARM2) / (2 * ARM1 * d), -1, 1));
   let a = lim(Math.atan2(dy, dx), -0.2, 1.5), d = lim(Math.hypot(dx, dy), 150, 200);
-  for (let n = 0; n < 80 && Math.cos(a + bend(d)) * ARM1 < 20; n++) { if (d < 199) d += 3; else a -= 0.03; }   // the elbow always stays 20+ px OUT from the shoulder: it never tucks in
-  const ea = a + bend(d);                                                      // and always hangs BELOW the line shoulder -> hand, like a real arm
+  for (let n = 0; n < 80 && Math.cos(a + bend(d)) * ARM1 < 20; n++) { if (d < 199) d += 3; else a -= 0.03; }
+  const ea = a + bend(d);
   const ex = sx + side * Math.cos(ea) * ARM1, ey = sy + Math.sin(ea) * ARM1, wx = sx + side * Math.cos(a) * d, wy = sy + Math.sin(a) * d;
   const fl = Math.hypot(wx - ex, wy - ey) || 1, ux = (wx - ex) / fl, uy = (wy - ey) / fl;
-  limb(sx, sy, ex, ey, 42, 35, o.top, shade(o.top, 0.5)); limb(ex, ey, wx, wy, 35, 26, o.top, shade(o.top, 0.5));
-  ctx.strokeStyle = "rgba(0,0,0,.1)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(ex, ey, 12, 0.3 * Math.PI * side + (side > 0 ? 0 : Math.PI), 0.9 * Math.PI * side + (side > 0 ? 0 : Math.PI)); ctx.stroke();   // elbow fold
-  if (o.cuff) limb(wx - ux * 10, wy - uy * 10, wx, wy, 29, 28, o.cuff, shade(o.cuff, 0.7));
+  limb(ctx, sx, sy, ex, ey, 42, 35, o.top, shade(o.top, 0.5)); limb(ctx, ex, ey, wx, wy, 35, 26, o.top, shade(o.top, 0.5));
+  ctx.strokeStyle = "rgba(0,0,0,.1)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(ex, ey, 12, 0.3 * Math.PI * side + (side > 0 ? 0 : Math.PI), 0.9 * Math.PI * side + (side > 0 ? 0 : Math.PI)); ctx.stroke();
+  if (o.cuff) limb(ctx, wx - ux * 10, wy - uy * 10, wx, wy, 29, 28, o.cuff, shade(o.cuff, 0.7));
   const hx = wx + ux * 10, hy = wy + uy * 10;
   if (device) { ctx.strokeStyle = "#1d1d22"; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(hx - ux * 14, hy - uy * 14); ctx.lineTo(hx + ux * 40, hy + uy * 40); ctx.stroke(); ctx.strokeStyle = "rgba(255,255,255,.3)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(hx + ux * 4, hy + uy * 4 - 2); ctx.lineTo(hx + ux * 34, hy + uy * 34 - 2); ctx.stroke(); }
-  hand(hx, hy, ux, uy, side, o, !!device);
-  return { x: hx + ux * 40, y: hy + uy * 40 };                                 // where the laser comes out
+  hand(ctx, hx, hy, ux, uy, side, o, !!device);
+  return { x: hx + ux * 40, y: hy + uy * 40 };
 }
 
-function wpIndex() {                                                            // which pointer target belongs to the sentence being spoken
+function wpIndex() {
   const W = (L.wps[L.i] || []).length, P = L.parts.length;
   return !W ? -1 : P === W ? L.part : Math.round((L.part * (W - 1)) / Math.max(P - 1, 1));
 }
-function pointerAt(w, pf) {                                                     // the exact spot on the text: along each wrapped line in turn, left to right
+function pointerAt(w, pf) {
   const ls = w.lines || []; if (!ls.length) return { x: w.x + w.w * pf, y: w.y + w.h * 0.6, line: w };
   const tot = ls.reduce((s, l) => s + l.n, 0) || 1; let c = pf * tot, i = 0;
   while (i < ls.length - 1 && c > ls[i].n) { c -= ls[i].n; i++; }
   const l = ls[i]; return { x: l.x + l.w * lim(c / (l.n || 1), 0, 1), y: l.y + l.h * 0.58, line: l };
 }
-function drawFigure(open, amp, t) {
-  const mv = +$("tmove").value, o = LOOKS[$("tone").value] || LOOK_DEFAULT, g = lim(gs * 2.2, 0, 1), br = Math.sin(t * 1.6) * 2;
+
+function slideView(w) {
+  const z = lim(($("tzoom") ? +$("tzoom").value : 1.1) || 1.1, 1.0, 1.5);
+  const sw = 1280 / z, sh = 720 / z;
+  let tx = 640, ty = 355;
+  if (w && z > 1.04) { tx = w.x + w.w * 0.5; ty = w.y + w.h * 0.5; }
+  zoomFocus.x += (tx - zoomFocus.x) * 0.08;
+  zoomFocus.y += (ty - zoomFocus.y) * 0.08;
+  const sx = lim(zoomFocus.x - sw / 2, 0, 1280 - sw);
+  const sy = lim(zoomFocus.y - sh / 2, 0, 720 - sh);
+  return { sx, sy, sw, sh, toX: (px) => BX + ((px - sx) / sw) * BW, toY: (py) => BY + ((py - sy) / sh) * BH, sc: BW / sw };
+}
+
+function drawFigure(open, amp, t, view) {
+  const mv = +$("tmove").value, isCustom = activeFaceId === "custom" && customFace.img;
+  const base = currentFace();
+  const o = isCustom ? Object.assign({}, base, { skin: customFace.skin, hs: "none" }) : base;
+  const g = lim(gs * 2.2, 0, 1), br = Math.sin(t * 1.6) * 2;
   const sway = Math.sin(t * 0.8) * 2 * (0.3 + g) * mv, ox = FX0 + sway * FS;
-  let read = null, target = null;                                               // teaching: the arm aims at the text, a laser dot touches the exact word
+  let read = null, target = null;
   if (L.state === "teaching") {
     const wi = wpIndex(), w = wi >= 0 ? L.wps[L.i][wi] : null;
     if (w) {
-      let tx, ty; if (w.kind === "image") { tx = BX + (w.x + w.w * 0.5) * SC; ty = BY + (w.y + w.h * 0.5) * SC; } else { const p = pointerAt(w, L.pf); tx = BX + p.x * SC; ty = BY + p.y * SC; target = { x: tx, y: ty }; }
+      let tx, ty;
+      if (w.kind === "image") { tx = view.toX(w.x + w.w * 0.5); ty = view.toY(w.y + w.h * 0.5); }
+      else { const p = pointerAt(w, L.pf); tx = view.toX(p.x); ty = view.toY(p.y); target = { x: tx, y: ty }; }
       const lx = (tx - ox) / FS, ly = (ty - FY0) / FS, dx = lx - 378, dy = ly - 298, dl = Math.hypot(dx, dy) || 1;
       read = { x: 378 + (dx / dl) * 158, y: 298 + (dy / dl) * 158, look: 1 };
     }
   }
   updateArms(t, audioOn && !read, mv, read);
+  const headRot = (Math.sin(t * 1.1) * 0.03 * (0.4 + g) + (amp - 0.3) * 0.02 + yaw * 0.05) * mv;
+  const headBob = amp * 2 * mv;
+
   ctx.save(); ctx.translate(ox, FY0); ctx.scale(FS, FS); ctx.lineCap = "round"; ctx.lineJoin = "round";
-  drawBackHair(o); drawLegs(o); drawNeck(o); drawTorso(o, br);
-  const em = arm(1, 378, 298 + br, arms.rx, arms.ry, o, !!target); arm(-1, 262, 298 + br, arms.lx, arms.ly, o, false);
-  ctx.save(); ctx.translate(320, 268); ctx.rotate((Math.sin(t * 1.1) * 0.03 * (0.4 + g) + (amp - 0.3) * 0.02 + yaw * 0.05) * mv); ctx.translate(-320, -268 + amp * 2 * mv);
-  drawHead(o, open, amp, t, yaw); ctx.restore(); ctx.restore();
-  if (target) {                                                                 // laser beam + red dot exactly on the text
+  // Back hair uses the EXACT head rotation + yaw transform so it never disconnects from the crown
+  if (!isCustom) {
+    ctx.save(); ctx.translate(320, 268); ctx.rotate(headRot); ctx.translate(-320, -268 + headBob);
+    ctx.translate(320 + yaw * 6, 0); ctx.scale(1 - 0.05 * yaw, 1); ctx.translate(-320, 0);
+    drawBackHair(ctx, o);
+    ctx.restore();
+  }
+  drawLegs(ctx, o); drawNeck(ctx, o); drawTorso(ctx, o, br);
+  const em = arm(1, 378, 298 + br, arms.rx, arms.ry, o, !!target);
+  arm(-1, 262, 298 + br, arms.lx, arms.ly, o, false);
+  ctx.save(); ctx.translate(320, 268); ctx.rotate(headRot); ctx.translate(-320, -268 + headBob);
+  if (isCustom) drawPhotoHead(ctx, open, yaw);
+  else {
+    drawHead(ctx, o, open, amp, t, yaw, +$("tstrength").value);
+    ctx.save(); ctx.translate(320 + yaw * 6, 0); ctx.scale(1 - 0.05 * yaw, 1); ctx.translate(-320, 0);
+    drawShoulderHair(ctx, o);
+    ctx.restore();
+  }
+  ctx.restore(); ctx.restore();
+  if (target) {
     const ex = ox + em.x * FS, ey = FY0 + em.y * FS;
-    ctx.save(); ctx.strokeStyle = "rgba(255,50,50,.5)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(target.x, target.y); ctx.stroke();
-    const gr = ctx.createRadialGradient(target.x, target.y, 0, target.x, target.y, 12); gr.addColorStop(0, "rgba(255,60,60,1)"); gr.addColorStop(1, "rgba(255,60,60,0)");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(target.x, target.y, 12, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.strokeStyle = "rgba(255,50,50,.55)"; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(target.x, target.y); ctx.stroke();
+    const gr = ctx.createRadialGradient(target.x, target.y, 0, target.x, target.y, 14); gr.addColorStop(0, "rgba(255,60,60,1)"); gr.addColorStop(1, "rgba(255,60,60,0)");
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(target.x, target.y, 14, 0, Math.PI * 2); ctx.fill(); ctx.restore();
   }
 }
 
 /* ================= the screen: slide, question card, results ================= */
 function drawQuiz() {
   const q = L.q; ctx.fillStyle = "rgba(8,14,34,.88)"; ctx.fillRect(BX, BY, BW, BH);
-  const cx = BX + 14, cy = BY + 10, cw = BW - 28; ctx.fillStyle = "#ffffff"; rr(ctx, cx, cy, cw, BH - 20, 12); ctx.fill();
-  ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#6a7388"; ctx.font = `600 13px ${UIF}`; ctx.fillText(`QUESTION ${L.i + 1} OF ${L.n}`, cx + 14, cy + 10);
-  ctx.fillStyle = "#14213d"; ctx.font = `700 18px ${UIF}`; const ql = wrap(ctx, q.question, cw - 28).slice(0, 3); ql.forEach((ln, k) => ctx.fillText(ln, cx + 14, cy + 30 + k * 24));
-  const oy = cy + 30 + ql.length * 24 + 8, oh = 36, gap = 7; L.opt = [];
+  const cx = BX + 22, cy = BY + 18, cw = BW - 44; ctx.fillStyle = "#ffffff"; rr(ctx, cx, cy, cw, BH - 36, 16); ctx.fill();
+  ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#6a7388"; ctx.font = `700 17px ${UIF}`; ctx.fillText(`QUESTION ${L.i + 1} OF ${L.n}`, cx + 24, cy + 18);
+  ctx.fillStyle = "#14213d"; ctx.font = `700 26px ${UIF}`; const ql = wrap(ctx, q.question, cw - 48).slice(0, 3); ql.forEach((ln, k) => ctx.fillText(ln, cx + 24, cy + 48 + k * 34));
+  const oy = cy + 56 + ql.length * 34 + 10, oh = 54, gap = 11; L.opt = [];
   q.options.forEach((txt, k) => {
     const y = oy + k * (oh + gap), wrong = L.wrong.includes(k), right = L.revealed && k === q.answer, hov = L.state === "answering" && L.hover === k && !wrong;
-    ctx.fillStyle = right ? "#d4f3dc" : wrong ? "#fbdcdc" : hov ? "#e6eeff" : "#f3f5fa"; rr(ctx, cx + 14, y, cw - 28, oh, 9); ctx.fill();
-    ctx.strokeStyle = right ? "#2e9d4f" : wrong ? "#d34c4c" : hov ? "#4a76e8" : "#d5dbe8"; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = right ? "#2e9d4f" : wrong ? "#d34c4c" : "#2b3a67"; ctx.beginPath(); ctx.arc(cx + 36, y + oh / 2, 11, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.font = `700 13px ${UIF}`; ctx.textAlign = "center"; ctx.fillText("ABCD"[k], cx + 36, y + oh / 2 - 8); ctx.textAlign = "left";
-    ctx.fillStyle = "#14213d"; ctx.font = `500 16px ${UIF}`; let tt = txt; while (ctx.measureText(tt).width > cw - 90 && tt.length > 4) tt = tt.slice(0, -2); ctx.fillText(tt === txt ? tt : tt + "…", cx + 56, y + oh / 2 - 9);
-    L.opt[k] = { x: cx + 14, y, w: cw - 28, h: oh };
+    ctx.fillStyle = right ? "#d4f3dc" : wrong ? "#fbdcdc" : hov ? "#e6eeff" : "#f3f5fa"; rr(ctx, cx + 24, y, cw - 48, oh, 11); ctx.fill();
+    ctx.strokeStyle = right ? "#2e9d4f" : wrong ? "#d34c4c" : hov ? "#4a76e8" : "#d5dbe8"; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = right ? "#2e9d4f" : wrong ? "#d34c4c" : "#2b3a67"; ctx.beginPath(); ctx.arc(cx + 56, y + oh / 2, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = `700 18px ${UIF}`; ctx.textAlign = "center"; ctx.fillText("ABCD"[k], cx + 56, y + oh / 2 - 11); ctx.textAlign = "left";
+    ctx.fillStyle = "#14213d"; ctx.font = `500 22px ${UIF}`; let tt = txt; while (ctx.measureText(tt).width > cw - 130 && tt.length > 4) tt = tt.slice(0, -2); ctx.fillText(tt === txt ? tt : tt + "…", cx + 86, y + oh / 2 - 13);
+    L.opt[k] = { x: cx + 24, y, w: cw - 48, h: oh };
   });
 }
 function drawResult() {
   ctx.fillStyle = "#f7f3ea"; ctx.fillRect(BX, BY, BW, BH); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillStyle = "#2b3a67"; ctx.font = `800 30px ${UIF}`; ctx.fillText("Lesson complete! 🎉", BX + BW / 2, BY + BH / 2 - 40);
-  ctx.fillStyle = "#14213d"; ctx.font = `600 19px ${UIF}`; ctx.fillText(`You answered ${L.score} of ${L.n} questions correctly`, BX + BW / 2, BY + BH / 2 + 2); ctx.fillText("on the first try.", BX + BW / 2, BY + BH / 2 + 28);
-  ctx.fillStyle = "#6a7388"; ctx.font = `500 16px ${UIF}`; ctx.fillText("Press “Restart lesson” to learn it again.", BX + BW / 2, BY + BH / 2 + 66); ctx.textAlign = "left";
+  ctx.fillStyle = "#2b3a67"; ctx.font = `800 44px ${UIF}`; ctx.fillText("Lesson complete! 🎉", BX + BW / 2, BY + BH / 2 - 58);
+  ctx.fillStyle = "#14213d"; ctx.font = `600 27px ${UIF}`; ctx.fillText(`You answered ${L.score} of ${L.n} questions correctly`, BX + BW / 2, BY + BH / 2 + 4); ctx.fillText("on the first try.", BX + BW / 2, BY + BH / 2 + 40);
+  ctx.fillStyle = "#6a7388"; ctx.font = `500 21px ${UIF}`; ctx.fillText("Press “Generate & Start lesson video” to play again.", BX + BW / 2, BY + BH / 2 + 96); ctx.textAlign = "left";
 }
 function caption(text, big) {
-  const x = 306, y = BY + BH + 14, w = 940 - x, h = CH - y - 10, fb = L.fb && ["answering", "feedback"].includes(L.state) ? L.fb : null;
-  ctx.fillStyle = fb ? (fb.ok ? "rgba(46,157,79,.3)" : "rgba(211,76,76,.3)") : "rgba(255,255,255,.08)"; rr(ctx, x, y, w, h, 12); ctx.fill();
-  if (fb) { ctx.strokeStyle = fb.ok ? "#43c46a" : "#e46464"; ctx.lineWidth = 2.5; ctx.stroke(); }
+  const x = BX, y = BY + BH + 14, w = BW, h = CH - y - 14, fb = L.fb && ["answering", "feedback"].includes(L.state) ? L.fb : null;
+  ctx.fillStyle = fb ? (fb.ok ? "rgba(46,157,79,.32)" : "rgba(211,76,76,.32)") : "rgba(255,255,255,.08)"; rr(ctx, x, y, w, h, 14); ctx.fill();
+  if (fb) { ctx.strokeStyle = fb.ok ? "#43c46a" : "#e46464"; ctx.lineWidth = 3; ctx.stroke(); }
   ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#f2f5fc";
-  const fs = fb ? 23 : big ? 22 : 20, t = (fb ? (fb.ok ? "✔  " : "✖  ") : "") + text; ctx.font = `${big || fb ? 700 : 500} ${fs}px ${UIF}`;
-  wrap(ctx, t, w - 36).slice(0, 4).forEach((ln, k) => ctx.fillText(ln, x + 18, y + 14 + k * (fs + 8)));
-  if (L.n && L.state !== "idle") { ctx.font = `600 13px ${UIF}`; ctx.fillStyle = "#c8a24a"; ctx.textAlign = "right"; ctx.fillText(`Slide ${Math.min(L.i + 1, L.n)} of ${L.n}`, x + w - 14, y + h - 24); ctx.textAlign = "left"; }
+  const fs = fb ? 26 : big ? 25 : 23, t = (fb ? (fb.ok ? "✔  " : "✖  ") : "") + text; ctx.font = `${big || fb ? 700 : 500} ${fs}px ${UIF}`;
+  wrap(ctx, t, w - 44).slice(0, 4).forEach((ln, k) => ctx.fillText(ln, x + 22, y + 16 + k * (fs + 9)));
+  if (L.n && L.state !== "idle") { ctx.font = `700 16px ${UIF}`; ctx.fillStyle = "#c8a24a"; ctx.textAlign = "right"; ctx.fillText(`Slide ${Math.min(L.i + 1, L.n)} of ${L.n}`, x + w - 18, y + h - 28); ctx.textAlign = "left"; }
 }
 function drawScene(open, amp, t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const bg = ctx.createLinearGradient(0, 0, 0, CH); bg.addColorStop(0, "#1b2a49"); bg.addColorStop(1, "#0d1730"); ctx.fillStyle = bg; ctx.fillRect(0, 0, CW, CH);
-  ctx.strokeStyle = "rgba(245,237,230,.2)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(30, 528); ctx.lineTo(930, 528); ctx.stroke();
-  ctx.save(); ctx.beginPath(); ctx.rect(BX, BY, BW, BH); ctx.clip();            // the screen
-  const sl = L.canv[Math.min(L.i, L.canv.length - 1)];
-  if (sl) ctx.drawImage(sl, BX, BY, BW, BH); else { ctx.fillStyle = "#f7f3ea"; ctx.fillRect(BX, BY, BW, BH); }
+  ctx.strokeStyle = "rgba(245,237,230,.2)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(26, 708); ctx.lineTo(1254, 708); ctx.stroke();
+
   const wi = L.state === "teaching" ? wpIndex() : -1, w = wi >= 0 && L.wps[L.i] ? L.wps[L.i][wi] : null;
-  if (w && w.kind !== "image") { const ln = pointerAt(w, L.pf).line, hx = BX + (ln.x - 8) * SC, hy = BY + (ln.y - 2) * SC, hw = (ln.w + 16) * SC, hh = (ln.h + 4) * SC; ctx.fillStyle = "rgba(255,225,110,.2)"; rr(ctx, hx, hy, hw, hh, 5); ctx.fill(); ctx.strokeStyle = "#ffd54a"; ctx.lineWidth = 2; ctx.stroke(); }
+  const view = slideView(w);
+
+  ctx.save(); ctx.beginPath(); ctx.rect(BX, BY, BW, BH); ctx.clip();
+  const sl = L.canv[Math.min(L.i, L.canv.length - 1)];
+  if (sl) ctx.drawImage(sl, view.sx, view.sy, view.sw, view.sh, BX, BY, BW, BH);
+  else { ctx.fillStyle = "#f7f3ea"; ctx.fillRect(BX, BY, BW, BH); }
+  if (w && w.kind !== "image") {
+    const ln = pointerAt(w, L.pf).line;
+    const hx = view.toX(ln.x - 8), hy = view.toY(ln.y - 2), hw = (ln.w + 16) * view.sc, hh = (ln.h + 4) * view.sc;
+    ctx.fillStyle = "rgba(255,225,110,.22)"; rr(ctx, hx, hy, hw, hh, 6); ctx.fill();
+    ctx.strokeStyle = "#ffd54a"; ctx.lineWidth = 2.5; ctx.stroke();
+  }
   if (["asking", "answering", "feedback"].includes(L.state) && L.q) drawQuiz();
   if (L.state === "done") drawResult();
   ctx.restore(); ctx.strokeStyle = "#c8a24a"; ctx.lineWidth = 6; ctx.strokeRect(BX - 3, BY - 3, BW + 6, BH + 6);
-  let cap = "Press “Start lesson”. The teacher will teach your slides, one by one, and ask a question after each slide.";
+
+  let cap = "Choose any teacher face above, then press “Generate & Start lesson video”.";
   if (L.state === "loading") cap = "Preparing the lesson…";
   else if (L.state === "teaching") cap = L.parts[L.part] || "";
   else if (L.state === "asking") cap = "Listen to the question…";
@@ -327,7 +684,7 @@ function drawScene(open, amp, t) {
   else if (L.state === "feedback") cap = L.fb ? L.fb.text : "";
   else if (L.state === "done") cap = "Well done! You finished all the slides.";
   caption(cap, L.state === "teaching");
-  drawFigure(open, amp, t);
+  drawFigure(open, amp, t, view);
 }
 
 /* ================= voice -> mouth, lesson flow, recording ================= */
@@ -346,7 +703,7 @@ function analyse() {
 function updateReading() {
   if (!L.total) return; const tg = prog() * L.total; let k = 0; while (k < L.cum.length - 1 && L.cum[k] <= tg) k++;
   const pv = k ? L.cum[k - 1] : 0; L.part = k; L.frac = lim((tg - pv) / ((L.cum[k] - pv) || 1), 0, 1);
-  const share = L.reads[k] && L.parts[k] ? lim(L.reads[k] / L.parts[k].length, 0.05, 1) : 1; L.pf = lim(L.frac / share, 0, 1);   // the dot moves while the line is READ, then rests while it is explained
+  const share = L.reads[k] && L.parts[k] ? lim(L.reads[k] / L.parts[k].length, 0.05, 1) : 1; L.pf = lim(L.frac / share, 0, 1);
 }
 function frame() {
   const t = performance.now() / 1000; let open = 0;
@@ -355,7 +712,7 @@ function frame() {
   if (L.state === "teaching") updateReading();
   drawScene(open, open, t); requestAnimationFrame(frame);
 }
-function speak(url, text) {                                                    // plays the voice (or, if the voice failed, a silent timer so the lesson still goes on)
+function speak(url, text) {
   return new Promise(async (res) => {
     if (url) {
       try {
@@ -369,8 +726,8 @@ function speak(url, text) {                                                    /
 const ttsCache = new Map();
 function tts(text) {
   text = String(text || "").trim(); if (!text) return Promise.resolve(null);
-  const key = $("tone").value + "|" + $("lang").value + "|" + text;
-  if (!ttsCache.has(key)) ttsCache.set(key, fetch("/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tone: $("tone").value, language: $("lang").value }) })
+  const vg = voiceGender(), key = $("tone").value + "|" + vg + "|" + $("lang").value + "|" + text;
+  if (!ttsCache.has(key)) ttsCache.set(key, fetch("/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, tone: $("tone").value, language: $("lang").value, voice_gender: vg }) })
     .then((r) => r.json()).then((d) => d.audio_url || null).catch(() => null));
   return ttsCache.get(key);
 }
@@ -385,7 +742,7 @@ function startRec() {
 async function teachSlide(i, my) {
   L.i = i; L.state = "teaching"; L.q = null; L.fb = null; L.wrong = []; L.revealed = false;
   const s = L.lesson.slides[i] || { parts: [] }; L.parts = s.parts || []; L.reads = s.reads || []; L.pf = 0; let t = 0; L.cum = L.parts.map((p) => (t += p.length + 1)); L.total = t; L.part = 0; L.frac = 0;
-  const narr = L.parts.join(" "), nextS = L.lesson.slides[i + 1], urlP = tts(narr);        // this slide's voice first, then get the next voices ready
+  const narr = L.parts.join(" "), nextS = L.lesson.slides[i + 1], urlP = tts(narr);
   tts(s.question); if (nextS) tts((nextS.parts || []).join(" "));
   const url = await urlP; if (my !== runId) return false;
   await speak(url, narr); return my === runId;
@@ -409,7 +766,7 @@ async function start() {
   $("tplay").disabled = true; L.state = "loading"; msg.textContent = "Preparing the lesson… (about 15 seconds)";
   try {
     await buildSlides(data); L.lesson = await window.Studio.fetchLesson(); if (my !== runId) return;
-    L.score = 0; L.n = data.slides.length; setupAudio(); await ac.resume(); startRec(); msg.textContent = ""; $("tplay").textContent = "↺ Restart lesson";
+    L.score = 0; L.n = data.slides.length; setupAudio(); await ac.resume(); startRec(); msg.textContent = ""; $("tplay").textContent = "↺ Restart lesson video";
     for (let i = 0; i < L.n; i++) { if (!(await teachSlide(i, my))) return; if (!(await askQuestion(i, my))) return; }
     L.state = "done"; if (rec && rec.state !== "inactive") rec.stop();
   } catch (e) { L.state = "idle"; msg.textContent = e.message || "Could not start the lesson."; msg.className = "err"; }
@@ -422,6 +779,7 @@ cv.addEventListener("click", (e) => { if (L.state !== "answering") return; const
 document.addEventListener("keydown", (e) => { if (L.state === "answering" && "1234".includes(e.key) && L.pick && !e.target.matches("input,textarea,select")) { const k = +e.key - 1; if (!L.wrong.includes(k) && k < L.q.options.length) { const f = L.pick; L.pick = null; f(k); } } });
 $("tplay").onclick = () => start();
 
-window.Teacher = { refresh };
+buildFaceGalleries();
+window.Teacher = { refresh, voiceGender };
 requestAnimationFrame(frame);
 })();

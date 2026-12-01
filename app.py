@@ -41,6 +41,17 @@ TONES = {
         "en-IN-NeerjaNeural", "hi-IN-SwaraNeural"),
 }
 LANGS = {"english": "English", "hindi": "Hindi (Devanagari script)"}
+VOICE_BY_GENDER = {
+    "female": ("en-IN-NeerjaNeural", "hi-IN-SwaraNeural"),
+    "male": ("en-IN-PrabhatNeural", "hi-IN-MadhurNeural"),
+}
+
+
+def pick_voice(tone, lang, gender=None):
+    pair = VOICE_BY_GENDER.get(str(gender or "").lower())
+    if pair:
+        return pair[0] if lang == "english" else pair[1]
+    return TONES[tone][1] if lang == "english" else TONES[tone][2]
 
 
 FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-flash-latest").split(",") if m.strip()]
@@ -140,7 +151,7 @@ def generate():
         script = re.sub(r"[*_#`>~|]+", " ", script).strip()
         if not script:                      # the AI returned nothing: speak the user's own text instead
             script = text
-        voice = TONES[tone][1] if lang == "english" else TONES[tone][2]
+        voice = pick_voice(tone, lang, data.get("voice_gender"))
         cleanup_old_audio()
         name = f"{uuid.uuid4().hex}.mp3"
         make_audio_retry(script, voice, os.path.join(AUDIO_DIR, name), lang)
@@ -259,7 +270,7 @@ def tts():
     if tone not in TONES or lang not in LANGS:
         tone, lang = "teacher", "english"
     try:
-        voice = TONES[tone][1] if lang == "english" else TONES[tone][2]
+        voice = pick_voice(tone, lang, data.get("voice_gender"))
         cleanup_old_audio()
         name = f"{uuid.uuid4().hex}.mp3"
         make_audio_retry(text, voice, os.path.join(AUDIO_DIR, name), lang)

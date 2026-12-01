@@ -42,7 +42,7 @@ syncPal(); mark(0);
 
 
 /* ---------- build deck from AI result ---------- */
-function fitSize(txt, w, h, hindi, max = 3.2, min = 1.6, bold = false) {
+function fitSize(txt, w, h, hindi, max = 3.8, min = 2.0, bold = false) {
   const cw = (hindi ? 0.58 : 0.5) + (bold ? 0.14 : 0);
   for (let s = max; s >= min; s -= 0.1) {
     const cpl = Math.max(4, w / (s * cw));
@@ -61,7 +61,7 @@ const firstEmoji = (t) => (String(t).match(EMO) || ["📚"])[0];
 
 function build(d) {
   const withImg = $("imgstyle").value !== "none", hindi = $("lang").value === "hindi", I = d.images || {};
-  const w = withImg ? 54 : 88, H = 56.25;
+  const w = withImg ? 57 : 91, H = 56.25;
   const ctx = d.context || d.title || "";
   Object.keys(I).forEach((k) => {
     const o = I[k] || {};
@@ -70,15 +70,15 @@ function build(d) {
   deck = [];
   const title = d.title || "Your topic", line = d.important_line || "";
   const cover = [
-    T("title", 6, 18, withImg ? 56 : 88, 34, title, fitSize(title, withImg ? 56 : 88, 0.34 * H, hindi, 6.4, 3.4, true)),
-    T("body", 6, 56, withImg ? 56 : 88, 26, line, fitSize(line, withImg ? 56 : 88, 0.26 * H, hindi)),
+    T("title", 4.5, 16, withImg ? 58 : 91, 34, title, fitSize(title, withImg ? 58 : 91, 0.34 * H, hindi, 6.8, 3.6, true)),
+    T("body", 4.5, 54, withImg ? 58 : 91, 30, line, fitSize(line, withImg ? 58 : 91, 0.30 * H, hindi, 3.8, 2.2)),
   ];
-  if (withImg) { const c = I.cover || {}, pc = P(c.query || title, `${c.prompt || ctx} | ${title}: ${strip(line).slice(0, 120)}`.slice(0, 600), 64, 12, 30, 76); pc.emoji = c.emoji || "🎓"; cover.push(pc); }
+  if (withImg) { const c = I.cover || {}, pc = P(c.query || title, `${c.prompt || ctx} | ${title}: ${strip(line).slice(0, 120)}`.slice(0, 600), 65, 11, 31, 78); pc.emoji = c.emoji || "🎓"; cover.push(pc); }
   deck.push({ els: cover });
   const content = (head, txt, q) => {
-    const els = [T("head", 6, 8, w, 12, head, 4.6), T("body", 6, 26, w, 64, txt, fitSize(txt, w, 0.64 * H, hindi))];
+    const els = [T("head", 4.5, 6, w, 12, head, 5.2), T("body", 4.5, 23, w, 67, txt, fitSize(txt, w, 0.67 * H, hindi, 3.8, 2.0))];
     q = q || {}; if (withImg) { const pr = `${q.prompt || ctx} | ${head}: ${txt.split("\n").slice(0, 2).map((x) => strip(x).slice(0, 80)).join("; ")}`.slice(0, 600);
-      const pi = P(q.query || `${title} ${head}`, pr, 62, 16, 32, 68); pi.emoji = q.emoji || firstEmoji(txt); els.push(pi); }
+      const pi = P(q.query || `${title} ${head}`, pr, 64, 15, 32, 70); pi.emoji = q.emoji || firstEmoji(txt); els.push(pi); }
     deck.push({ els });
   };
   [["Key points", "key_points"], ["Advantages", "advantages"], ["Disadvantages", "disadvantages"], ["Applications", "applications"]]
@@ -257,8 +257,8 @@ $("go").addEventListener("click", async () => {
     }
     text = text.slice(0, 8000);
     msg.textContent = "Creating the slides and the spoken explanation… (about 20 seconds)";
-    const language = $("lang").value, tone = $("tone").value;
-    const [sl, au] = await Promise.allSettled([post("/analyze", { text, language }), post("/generate", { text, tone, language })]);
+    const language = $("lang").value, tone = $("tone").value, voice_gender = window.Teacher && window.Teacher.voiceGender ? window.Teacher.voiceGender() : "";
+    const [sl, au] = await Promise.allSettled([post("/analyze", { text, language }), post("/generate", { text, tone, language, voice_gender })]);
     if (au.status === "fulfilled") {
       $("script").textContent = au.value.script; $("audioSec").hidden = false; scriptText = au.value.script;
       $("au").src = au.value.audio_url;
@@ -345,6 +345,6 @@ async function fetchLesson() {
   lessonCache = { key, promise }; promise.catch(() => { if (lessonCache && lessonCache.key === key) lessonCache = null; });
   return promise;
 }
-window.Studio = { lessonData, fetchLesson };
+window.Studio = { lessonData, fetchLesson, invalidateLesson: () => { lessonCache = null; } };
 })();
 

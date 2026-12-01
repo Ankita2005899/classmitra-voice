@@ -21,7 +21,7 @@
   <div class="row3">
     <div><label for="lang">Language</label>
       <select id="lang"><option value="english">English</option><option value="hindi">हिन्दी</option></select></div>
-    <div><label for="tone">Character (voice + look)</label>
+    <div><label for="tone">Speaking style</label>
       <select id="tone">{% for t in tones %}<option value="{{ t }}">{{ t|capitalize }}</option>{% endfor %}</select></div>
     <div><label for="imgstyle">Slide images</label>
       <select id="imgstyle">
@@ -31,6 +31,22 @@
         <option value="photo">Real photos</option>
         <option value="none">No images</option>
       </select></div>
+  </div>
+
+  <label>Choose teacher face (click an image)</label>
+  <div class="face-grid" id="faceGrid"></div>
+  <div class="custom-face-box" id="customFaceBox" hidden>
+    <p class="hint" id="customFaceHint">Optional: click the LEFT corner of the mouth, then the RIGHT corner on your photo for accurate lip sync.</p>
+    <div class="custom-face-row">
+      <canvas id="fcv" width="280" height="280"></canvas>
+      <div class="custom-face-opts">
+        <label class="chk"><input type="checkbox" id="bgrem" checked> Remove plain background</label>
+        <label for="fsize">Face size</label>
+        <input type="range" id="fsize" min="0.7" max="1.4" step="0.05" value="1">
+        <button type="button" id="resetMouth" class="chip">Reset mouth</button>
+        <button type="button" id="changePhoto" class="chip">Change photo</button>
+      </div>
+    </div>
   </div>
 
   <label>Slide colour frame (6 colours each)</label>
@@ -66,17 +82,20 @@
 
   <section id="teacherSec" hidden>
     <h2>3. Teacher teaches your slides</h2>
-    <p class="hint">The teacher explains each slide on the screen, pointing at the text with a laser pointer. After every slide he asks one question about it. The next slide starts only after you answer correctly.</p>
-    <canvas id="tcv" width="960" height="540"></canvas>
-    <div class="acts"><button id="tplay" class="go2" type="button">▶ Start lesson</button><a id="tdl" hidden download="lesson.webm">Download the lesson video (WebM)</a></div>
+    <p class="hint">Click any teacher face below to switch the video character, then press <b>Generate &amp; Start lesson video</b>. The teacher explains each slide on the large zoomed screen and asks one question after each slide.</p>
+    <div class="face-strip" id="tfaceGrid"></div>
+    <canvas id="tcv" width="1280" height="720"></canvas>
+    <div class="acts"><button id="tplay" class="go2" type="button">▶ Generate &amp; Start lesson video</button><a id="tdl" hidden download="lesson.webm">Download the lesson video (WebM)</a></div>
     <p id="tmsg" role="status"></p>
-    <div class="row">
+    <div class="row3">
+      <div><label for="tzoom">Screen zoom</label><input type="range" id="tzoom" min="1" max="1.4" step="0.02" value="1.10"></div>
       <div><label for="tstrength">Mouth opening</label><input type="range" id="tstrength" min="0.5" max="2" step="0.1" value="1"></div>
       <div><label for="tmove">Hand / body movement</label><input type="range" id="tmove" min="0" max="1.5" step="0.1" value="1"></div>
     </div>
   </section>
 </main>
 <input type="file" id="file" accept="image/*" hidden>
+<input type="file" id="faceFile" accept="image/*" hidden>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="{{ url_for('static', filename='teacher.js') }}"></script>
