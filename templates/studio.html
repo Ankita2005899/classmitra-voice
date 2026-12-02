@@ -81,8 +81,13 @@
   </section>
 
   <section id="teacherSec" hidden>
-    <h2>3. Teacher teaches your slides</h2>
-    <p class="hint">Click any teacher face below to switch the video character, then press <b>Generate &amp; Start lesson video</b>. The teacher explains each slide on the large zoomed screen and asks one question after each slide.</p>
+    <div class="tbar">
+      <div>
+        <h2>3. Teacher teaches your slides</h2>
+        <p class="hint">Click any teacher face below to switch the video character, then press <b>Generate &amp; Start lesson video</b>. Toggle <b>Best Explanation</b> for live visual animations in the bottom-right corner.</p>
+      </div>
+      <button id="tbest" class="best-btn" type="button" aria-pressed="false">✨ Best Explanation: OFF</button>
+    </div>
     <div class="face-strip" id="tfaceGrid"></div>
     <canvas id="tcv" width="1280" height="720"></canvas>
     <div class="acts"><button id="tplay" class="go2" type="button">▶ Generate &amp; Start lesson video</button><a id="tdl" hidden download="lesson.webm">Download the lesson video (WebM)</a></div>
@@ -98,6 +103,7 @@
 <input type="file" id="faceFile" accept="image/*" hidden>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="{{ url_for('static', filename='explain.js') }}"></script>
 <script src="{{ url_for('static', filename='teacher.js') }}"></script>
 <script src="{{ url_for('static', filename='studio.js') }}"></script>
 </body>

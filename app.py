@@ -347,6 +347,71 @@ def lesson():
     return jsonify(slides=out)
 
 
+VALID_SCENES = {
+    "pet_love", "pet_play", "protect_guard", "care_health", "cycle",
+    "flow", "network", "nature_grow", "chart_up", "teamwork", "warning_fix", "custom_illust",
+}
+VALID_MOODS = {"love", "joy", "energy", "flow", "alert", "nature", "sparkle"}
+
+
+@app.route("/explain_clips", methods=["POST"])
+def explain_clips():
+    """Return expressive animation storyboards for each spoken point when Best Explanation mode is enabled."""
+    data = request.get_json(silent=True) or {}
+    slides = data.get("slides") or []
+    if not slides or not isinstance(slides, list):
+        return jsonify(error="No slides provided."), 400
+    payload = [{"slide": i + 1, "points": [str(p)[:240] for p in (sl or [])[:10]]} for i, sl in enumerate(slides[:20])]
+    system = (
+        "You are a visual animation director for a classroom explainer video. "
+        "For EVERY point in each slide, choose the best visual animation storyboard to express the feeling, action, or concept in a corner mini-animation. "
+        'Return ONLY JSON: {"slides":[[{"scene":"...","label":"2-4 words","mood":"...","nodes":["emoji + 1-2 words",...],"prompt":"one short visual 2D scene"}]]}. '
+        "Allowed scene values ONLY: "
+        "pet_love (affection, petting a dog/pet, loyalty, companionship, love between human and animal), "
+        "pet_play (animals running, playing outdoors, breeds, fun), "
+        "protect_guard (security, police, rescue, protection, safety, shield), "
+        "care_health (food, water, medical care, hygiene, health, exercise), "
+        "cycle (circular cycles, repeating stages, water cycle, life cycle), "
+        "flow (step-by-step cause/effect, input->process->output, how something works), "
+        "network (technology, computers, internet, communication, connections), "
+        "nature_grow (plants, trees, farming, weather, sunlight, growth in nature), "
+        "chart_up (advantages, profits, progress, improvements, numbers rising), "
+        "teamwork (people helping, family, society, teaching, collaboration), "
+        "warning_fix (disadvantages, risks, costs, damage, mistakes, challenges), "
+        "custom_illust (any specific object/historical/abstract scene not covered above). "
+        "Allowed mood values ONLY: love, joy, energy, flow, alert, nature, sparkle. "
+        "nodes: 2 or 3 super-short labeled badges with 1 emoji each (max 16 chars per node) summarizing the visual flow. "
+        "prompt: short clean English visual description (max 18 words) of one clear 2D scene with NO text or letters. "
+        "Match the array length of slides and points strictly."
+    )
+    try:
+        resp = gemini_call(
+            model=MODEL, contents=json.dumps(payload, ensure_ascii=False),
+            config=types.GenerateContentConfig(system_instruction=system, max_output_tokens=6144, response_mime_type="application/json"),
+        )
+        raw = (resp.text or "").strip().removeprefix("```json").removesuffix("```").strip()
+        d = json.loads(raw)
+        raw_slides = d.get("slides") if isinstance(d, dict) else d
+    except Exception as e:
+        app.logger.warning("explain_clips fallback: %s", e)
+        raw_slides = []
+
+    out = []
+    for i, sl in enumerate(payload):
+        src_sl = raw_slides[i] if isinstance(raw_slides, list) and i < len(raw_slides) and isinstance(raw_slides[i], list) else []
+        sl_out = []
+        for j, pt in enumerate(sl["points"]):
+            item = src_sl[j] if j < len(src_sl) and isinstance(src_sl[j], dict) else {}
+            sc = item.get("scene") if item.get("scene") in VALID_SCENES else "flow"
+            md = item.get("mood") if item.get("mood") in VALID_MOODS else "sparkle"
+            lbl = str(item.get("label") or "Visual Story").strip()[:28]
+            nodes = [str(n).strip()[:20] for n in (item.get("nodes") or []) if str(n).strip()][:3]
+            pr = str(item.get("prompt") or pt).strip()[:180]
+            sl_out.append({"scene": sc, "label": lbl, "mood": md, "nodes": nodes, "prompt": pr})
+        out.append(sl_out)
+    return jsonify(slides=out)
+
+
 ALLOWED_EXT = {".pptx", ".docx", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md"}
 IMG_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 

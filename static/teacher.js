@@ -7,8 +7,9 @@ const FS = 0.94, FX0 = 172 - 320 * FS, FY0 = 708 - 672 * FS;
 const UIF = "'Segoe UI','Nirmala UI',sans-serif";
 const tau = new Audio();
 let ac, an, buf, fbuf, dest, rec, chunks = [], sm = 0, gs = 0, hi = 0.5, peak = 0.05, audioOn = false, runId = 0, prog = () => 0;
-let laserPos = { x: BX + BW * 0.25, y: BY + BH * 0.3 };
-const L = { state: "idle", lesson: null, i: 0, n: 0, parts: [], reads: [], pf: 0, cum: [], total: 0, part: 0, frac: 0, canv: [], wps: [], score: 0, q: null, wrong: [], hover: -1, fb: null, revealed: false, opt: [], pick: null };
+let laserPos = { x: BX + BW * 0.25, y: BY + BH * 0.3 }, bestMode = false;
+const clipCache = new Map();
+const L = { state: "idle", lesson: null, i: 0, n: 0, parts: [], reads: [], pf: 0, cum: [], total: 0, part: 0, frac: 0, canv: [], wps: [], clips: [], score: 0, q: null, wrong: [], hover: -1, fb: null, revealed: false, opt: [], pick: null };
 
 /* ================= helpers ================= */
 const rr = (c, x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
@@ -93,7 +94,9 @@ async function buildSlides(data) {
 }
 async function refresh() {
   if (L.state !== "idle" || !window.Studio) return;
+  L.clips = [];
   try { await buildSlides(window.Studio.lessonData()); } catch (_) {}
+  if (bestMode) ensureClips();
 }
 
 /* ================= 14 Full-Body Animated Teacher Faces + Optional Custom Photo ================= */
@@ -716,14 +719,47 @@ function drawResult() {
   ctx.fillStyle = "#14213d"; ctx.font = `600 27px ${UIF}`; ctx.fillText(`You answered ${L.score} of ${L.n} questions correctly`, BX + BW / 2, BY + BH / 2 + 4); ctx.fillText("on the first try.", BX + BW / 2, BY + BH / 2 + 40);
   ctx.fillStyle = "#6a7388"; ctx.font = `500 21px ${UIF}`; ctx.fillText("Press “Generate & Start lesson video” to play again.", BX + BW / 2, BY + BH / 2 + 96); ctx.textAlign = "left";
 }
+function ensureClips() {
+  if (!window.Studio || !window.Explain) return Promise.resolve([]);
+  const d = window.Studio.lessonData();
+  if (!d.points || !d.points.length) return Promise.resolve([]);
+  const slides = d.points.map((sl) => sl.map((p) => p.text));
+  const key = JSON.stringify(slides);
+  if (clipCache.has(key)) return clipCache.get(key);
+  const p = fetch("/explain_clips", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slides }),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      const cls = (res && res.slides) || [];
+      L.clips = cls;
+      cls.flat().forEach((c) => window.Explain.preload && window.Explain.preload(c));
+      return cls;
+    })
+    .catch(() => []);
+  clipCache.set(key, p);
+  return p;
+}
+
+function activeClip() {
+  if (!window.Explain) return null;
+  const sl = L.clips && L.clips[L.i];
+  if (sl && sl[L.part]) return sl[L.part];
+  const txt = L.parts[L.part] || (window.Studio && (window.Studio.lessonData().points[L.i] || [])[L.part]?.text) || "";
+  return window.Explain.inferClip(txt);
+}
+
 function caption(text, big) {
-  const x = BX, y = BY + BH + 14, w = BW, h = CH - y - 14, fb = L.fb && ["answering", "feedback"].includes(L.state) ? L.fb : null;
+  const showBest = bestMode && window.Explain;
+  const x = BX, y = BY + BH + 14, w = showBest ? 550 : BW, h = CH - y - 14, fb = L.fb && ["answering", "feedback"].includes(L.state) ? L.fb : null;
   ctx.fillStyle = fb ? (fb.ok ? "rgba(46,157,79,.32)" : "rgba(211,76,76,.32)") : "rgba(255,255,255,.08)"; rr(ctx, x, y, w, h, 14); ctx.fill();
   if (fb) { ctx.strokeStyle = fb.ok ? "#43c46a" : "#e46464"; ctx.lineWidth = 3; ctx.stroke(); }
   ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = "#f2f5fc";
-  const fs = fb ? 26 : big ? 25 : 23, t = (fb ? (fb.ok ? "✔  " : "✖  ") : "") + text; ctx.font = `${big || fb ? 700 : 500} ${fs}px ${UIF}`;
-  wrap(ctx, t, w - 44).slice(0, 4).forEach((ln, k) => ctx.fillText(ln, x + 22, y + 16 + k * (fs + 9)));
-  if (L.n && L.state !== "idle") { ctx.font = `700 16px ${UIF}`; ctx.fillStyle = "#c8a24a"; ctx.textAlign = "right"; ctx.fillText(`Slide ${Math.min(L.i + 1, L.n)} of ${L.n}`, x + w - 18, y + h - 28); ctx.textAlign = "left"; }
+  const fs = fb ? 24 : big ? (showBest ? 22 : 25) : (showBest ? 20 : 23), t = (fb ? (fb.ok ? "✔  " : "✖  ") : "") + text; ctx.font = `${big || fb ? 700 : 500} ${fs}px ${UIF}`;
+  wrap(ctx, t, w - 40).slice(0, 4).forEach((ln, k) => ctx.fillText(ln, x + 20, y + 14 + k * (fs + 8)));
+  if (L.n && L.state !== "idle") { ctx.font = `700 15px ${UIF}`; ctx.fillStyle = "#c8a24a"; ctx.textAlign = "right"; ctx.fillText(`Slide ${Math.min(L.i + 1, L.n)} of ${L.n}`, x + w - 16, y + h - 26); ctx.textAlign = "left"; }
 }
 function drawScene(open, amp, t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -765,6 +801,9 @@ function drawScene(open, amp, t) {
   else if (L.state === "feedback") cap = L.fb ? L.fb.text : "";
   else if (L.state === "done") cap = "Well done! You finished all the slides.";
   caption(cap, L.state === "teaching");
+  if (bestMode && window.Explain) {
+    window.Explain.drawBox(ctx, 914, 496, 350, 210, activeClip(), t, L.frac);
+  }
   drawFigure(open, amp, t, activeTarget);
 }
 
@@ -850,7 +889,8 @@ async function start() {
     if (my !== runId) return;
     const data = window.Studio.lessonData();
     await buildSlides(data);
-    L.lesson = await window.Studio.fetchLesson(); if (my !== runId) return;
+    const [lessonRes] = await Promise.all([window.Studio.fetchLesson(), bestMode ? ensureClips() : Promise.resolve([])]);
+    L.lesson = lessonRes; if (my !== runId) return;
     L.score = 0; L.n = data.slides.length; setupAudio(); await ac.resume(); startRec(); msg.textContent = ""; $("tplay").textContent = "↺ Restart lesson video";
     for (let i = 0; i < L.n; i++) { if (!(await teachSlide(i, my))) return; if (!(await askQuestion(i, my))) return; }
     L.state = "done"; if (rec && rec.state !== "inactive") rec.stop();
@@ -863,6 +903,15 @@ cv.addEventListener("mousemove", (e) => { L.hover = L.state === "answering" ? hi
 cv.addEventListener("click", (e) => { if (L.state !== "answering") return; const k = hit(pt(e)); if (k >= 0 && !L.wrong.includes(k) && L.pick) { const f = L.pick; L.pick = null; f(k); } });
 document.addEventListener("keydown", (e) => { if (L.state === "answering" && "1234".includes(e.key) && L.pick && !e.target.matches("input,textarea,select")) { const k = +e.key - 1; if (!L.wrong.includes(k) && k < L.q.options.length) { const f = L.pick; L.pick = null; f(k); } } });
 $("tplay").onclick = () => start();
+if ($("tbest")) {
+  $("tbest").onclick = () => {
+    bestMode = !bestMode;
+    $("tbest").classList.toggle("active", bestMode);
+    $("tbest").setAttribute("aria-pressed", String(bestMode));
+    $("tbest").textContent = bestMode ? "✨ Best Explanation: ON" : "✨ Best Explanation: OFF";
+    if (bestMode) ensureClips();
+  };
+}
 
 buildFaceGalleries();
 window.Teacher = { refresh, voiceGender };
