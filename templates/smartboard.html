@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClassMitra Smart Board</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='smartboard.css') }}">
+</head>
+<body>
+<div class="sb-shell">
+  <header class="sb-header">
+    <div class="sb-brand">
+      <a href="/" class="sb-back">← Back</a>
+      <div>
+        <h1>ClassMitra Smart TV</h1>
+        <span id="sbStatus" class="sb-status">Ready — speak with Mic, draw with colorful pencils, or open Code</span>
+      </div>
+    </div>
+    <div class="sb-actions">
+      <select id="micLang" aria-label="Speech language" title="Speech recognition language">
+        <option value="en-IN">English (India)</option>
+        <option value="en-US">English (US)</option>
+        <option value="hi-IN">हिन्दी (Hindi)</option>
+      </select>
+      <button id="micBtn" type="button" class="sb-btn sb-mic"><span class="mic-dot"></span>🎤 Mic</button>
+      <button id="codeBtn" type="button" class="sb-btn sb-code">💻 Code</button>
+      <button id="saveBtn" type="button" class="sb-btn">💾 Save PNG</button>
+    </div>
+  </header>
+
+  <div class="sb-toolbar">
+    <div class="tool-group" id="pencils" aria-label="Pencil colors"></div>
+    <div class="tool-group">
+      <button type="button" class="sz-btn active" data-sz="4" title="Fine pencil">Fine</button>
+      <button type="button" class="sz-btn" data-sz="8" title="Medium pencil">Med</button>
+      <button type="button" class="sz-btn" data-sz="14" title="Thick marker">Thick</button>
+      <button id="eraserBtn" type="button" class="tool-btn">🧹 Eraser</button>
+      <button id="undoBtn" type="button" class="tool-btn">↩ Undo</button>
+      <button id="clearDrawBtn" type="button" class="tool-btn">🗑 Clear Ink</button>
+    </div>
+    <div class="tool-group">
+      <button id="txtDown" type="button" class="tool-btn" title="Smaller text">A−</button>
+      <button id="txtUp" type="button" class="tool-btn" title="Larger text">A+</button>
+      <button id="editTxtBtn" type="button" class="tool-btn" title="Toggle editing spoken text on the screen">⌨️ Edit Text</button>
+      <button id="clearTxtBtn" type="button" class="tool-btn">Clear Text</button>
+    </div>
+  </div>
+
+  <div class="tv-frame" id="tvFrame">
+    <div class="tv-screen">
+      <div class="tv-board-wrap">
+        <div id="tvTextLayer" class="tv-text" contenteditable="true" spellcheck="false" data-placeholder="Click 🎤 Mic and speak, or click here to type directly on the Smart TV screen…"></div>
+        <div id="tvInterim" class="tv-interim" hidden></div>
+        <canvas id="tvCanvas" width="1600" height="900"></canvas>
+      </div>
+
+      <aside id="codePanel" class="code-panel" hidden>
+        <div class="code-head">
+          <div class="code-title">
+            <span>💻 Smart Code Editor</span>
+            <select id="codeLang" aria-label="Programming language">
+              <option value="python">Python</option>
+              <option value="java">Java</option>
+              <option value="cpp">C++</option>
+              <option value="c">C</option>
+              <option value="javascript">JavaScript</option>
+            </select>
+          </div>
+          <div class="code-btns">
+            <button id="ocrBtn" type="button" class="cbtn" title="Read code you wrote on the board with the pencil">✏️ Pencil → Code</button>
+            <button id="ocrRunBtn" type="button" class="cbtn cbtn-accent" title="Convert your pencil handwriting to code and run it">✏️▶ Run Pencil Code</button>
+            <button id="runBtn" type="button" class="cbtn cbtn-go">▶ Run</button>
+          </div>
+        </div>
+        <p class="code-tip">Write code below OR handwrite code on the Smart TV board using any pencil and click <b>Pencil → Code</b> or <b>Run Pencil Code</b>.</p>
+        <textarea id="codeEdit" class="code-edit" spellcheck="false"></textarea>
+        <div class="code-io">
+          <div>
+            <label for="codeStdin">Input (stdin, optional)</label>
+            <textarea id="codeStdin" class="code-stdin" placeholder="Program input if needed"></textarea>
+          </div>
+          <div>
+            <div class="out-head"><label for="codeOut">Output</label><span id="codeEngine" class="engine-tag"></span></div>
+            <pre id="codeOut" class="code-out">Press ▶ Run to see output…</pre>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <div class="tv-stand"><span class="tv-led" id="tvLed"></span></div>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='smartboard.js') }}"></script>
+</body>
+</html>

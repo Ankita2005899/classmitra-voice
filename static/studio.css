@@ -109,3 +109,7 @@ h2{margin:0 0 10px;font-size:1.4rem}
 .best-btn{background:var(--card);color:var(--text);border:2px solid var(--orange);border-radius:999px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s,box-shadow .15s}
 .best-btn:hover{background:rgba(255,122,26,.16)}
 .best-btn.active{background:var(--orange);color:#1a0f05;box-shadow:0 0 18px rgba(255,122,26,.45)}
+.studio-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.studio-top .sub{margin-bottom:14px}
+.next-top-btn{display:inline-flex;align-items:center;gap:8px;background:var(--orange);color:#1a0f05;text-decoration:none;font-weight:800;font-size:1rem;padding:11px 22px;border-radius:10px;white-space:nowrap;box-shadow:0 4px 16px rgba(255,122,26,.28);transition:transform .15s,filter .15s}
+.next-top-btn:hover{transform:translateY(-1px);filter:brightness(1.06)}

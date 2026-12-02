@@ -327,13 +327,20 @@ $("dl").addEventListener("click", async () => {
   finally { btn.disabled = false; btn.textContent = old; }
 });
 
+const toPng = (src) => (!src || !src.startsWith("data:image/svg+xml")) ? Promise.resolve(src) : new Promise((res) => {
+  const im = new Image();
+  im.onload = () => { const c = el("canvas"); c.width = 1280; c.height = 960; c.getContext("2d").drawImage(im, 0, 0, 1280, 960); res(c.toDataURL("image/png")); };
+  im.onerror = () => res(null);
+  im.src = src;
+});
+
 $("dlp").addEventListener("click", async () => {
   const btn = $("dlp"), old = btn.textContent, msg = $("msg"); btn.disabled = true; btn.textContent = "Building PowerPoint…"; msg.className = "";
   try {
     const col = (e) => (e.custom ? e.color : pal[ROLE[e.role]]);
-    const slides = deck.map((s) => ({ bg: s.bg || null, els: s.els.map((e) => e.type === "text"
+    const slides = await Promise.all(deck.map(async (s) => ({ bg: s.bg || null, els: await Promise.all(s.els.map(async (e) => e.type === "text"
       ? { type: "text", x: e.x, y: e.y, w: e.w, h: e.h, text: e.text, size: e.size, bold: e.bold, align: e.align, color: col(e) }
-      : { type: "img", x: e.x, y: e.y, w: e.w, h: e.h, src: e.src || null, fit: e.fit }) }));
+      : { type: "img", x: e.x, y: e.y, w: e.w, h: e.h, src: (await toPng(e.src)) || null, fit: e.fit })) })));
     const res = await fetch("/pptx", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slides, pal, script: scriptText }) });
     if (!res.ok) { let d = {}; try { d = await res.json(); } catch (_) {} throw new Error(d.error || "PowerPoint export failed"); }
     const a = el("a"); a.href = URL.createObjectURL(await res.blob()); a.download = "classmitra-slides.pptx"; a.click();

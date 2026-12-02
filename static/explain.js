@@ -27,19 +27,23 @@ function getClipImg(prompt) {
   return clipImgCache.get(prompt).img;
 }
 
-function inferClip(text) {
-  const s = String(text || "").toLowerCase();
-  if (/best friend|companionship|loyal|love|affection|petting|hug|bonding/.test(s)) {
+function inferClip(text, topic) {
+  const s = (String(text || "") + " " + String(topic || "")).toLowerCase();
+  const pt = String(text || "").toLowerCase();
+  if (/best friend|companionship|loyal|love|affection|petting|hug|bonding|warm/.test(pt)) {
     return { scene: "pet_love", label: "Loyalty & Care", mood: "love", nodes: ["🐶 Loyal Dog", "🤝 Trust", "❤️ Care"], prompt: "Warm 2D illustration of a happy person gently petting a golden dog in a sunny park" };
   }
-  if (/breed|size|play|run|park|fun|joy|jump|ball|outdoor/.test(s)) {
-    return { scene: "pet_play", label: "Play & Joy", mood: "joy", nodes: ["🐕 Active", "⚽ Play", "😊 Happy"], prompt: "2D illustration of a joyful dog playing with a ball on sunny green grass" };
-  }
-  if (/security|police|guard|protect|rescue|safe|shield|guarding/.test(s)) {
+  if (/security|police|guard|protect|rescue|safe|shield|guarding/.test(pt)) {
     return { scene: "protect_guard", label: "Safety & Guard", mood: "energy", nodes: ["🛡️ Guard", "🚨 Alert", "🏠 Safe"], prompt: "2D illustration of a loyal guard dog protecting a cozy home" };
   }
-  if (/food|water|health|clean|shelter|medical|exercise|care/.test(s)) {
+  if (/food|water|health|clean|shelter|medical|exercise|care/.test(pt)) {
     return { scene: "care_health", label: "Health & Care", mood: "love", nodes: ["💧 Care", "❤️ Health", "✨ Active"], prompt: "2D illustration of healthy pet care with fresh water and exercise" };
+  }
+  if (/disadvantage|risk|cost|damage|danger|problem|drawback|harm|untrained/.test(pt)) {
+    return { scene: "warning_fix", label: "Care & Caution", mood: "alert", nodes: ["⚠️ Risk", "🔧 Attention", "✅ Safe"], prompt: "2D illustration showing caution and careful training" };
+  }
+  if (/breed|size|play|run|park|fun|joy|jump|ball|outdoor/.test(pt)) {
+    return { scene: "pet_play", label: "Play & Joy", mood: "joy", nodes: ["🐕 Active", "⚽ Play", "😊 Happy"], prompt: "2D illustration of a joyful dog playing with a ball on sunny green grass" };
   }
   if (/atom|chem|physic|lab|react|acid|molecule|energy|volt|electric|experiment/.test(s)) {
     return { scene: "science_lab", label: "Science Lab", mood: "energy", nodes: ["🧪 Lab", "⚛️ Atom", "⚡ Energy"], prompt: "2D illustration of colorful science lab beakers and atom" };
@@ -49,6 +53,9 @@ function inferClip(text) {
   }
   if (/java|python|code|program|algorithm|software|syntax|compile|debug|web/.test(s)) {
     return { scene: "code_build", label: "Code & Build", mood: "flow", nodes: ["💻 Code", "⚙️ Build", "🚀 App"], prompt: "2D illustration of clean code editor and software gear" };
+  }
+  if (/dog|puppy|pet|animal/.test(s)) {
+    return { scene: "pet_love", label: "Friendly Pet", mood: "love", nodes: ["🐶 Pet", "🤝 Bond", "❤️ Care"], prompt: "Warm 2D illustration of a happy dog with its owner" };
   }
   if (/book|read|story|learn|history|school|study|lesson|knowledge/.test(s)) {
     return { scene: "learn_book", label: "Learn & Grow", mood: "sparkle", nodes: ["📖 Study", "💡 Idea", "🎓 Learn"], prompt: "2D illustration of an open glowing book with ideas" };
@@ -62,16 +69,15 @@ function inferClip(text) {
   if (/plant|tree|sun|rain|farm|crop|nature|soil|green|leaf/.test(s)) {
     return { scene: "nature_grow", label: "Natural Growth", mood: "nature", nodes: ["☀️ Sun", "💧 Water", "🌱 Grow"], prompt: "2D illustration of sunlight and rain helping green plants grow" };
   }
-  if (/disadvantage|risk|cost|damage|danger|problem|drawback|harm|untrained/.test(s)) {
-    return { scene: "warning_fix", label: "Care & Caution", mood: "alert", nodes: ["⚠️ Risk", "🔧 Attention", "✅ Safe"], prompt: "2D illustration showing caution and careful training" };
-  }
-  if (/advantage|benefit|grow|profit|success|improve|better|fast/.test(s)) {
+  if (/advantage|benefit|grow|profit|success|improve|better|fast/.test(pt)) {
     return { scene: "chart_up", label: "Key Benefit", mood: "sparkle", nodes: ["📈 Growth", "💡 Value", "⭐ Success"], prompt: "2D illustration of upward growth chart" };
   }
-  if (/family|team|people|human|friend|teach|help|together|social/.test(s)) {
+  if (/family|team|people|human|friend|teach|help|together|social/.test(pt)) {
     return { scene: "teamwork", label: "Together", mood: "joy", nodes: ["🧑 People", "💬 Share", "🤝 Bond"], prompt: "2D illustration of friendly people helping each other" };
   }
-  return { scene: "flow", label: "Visual Flow", mood: "flow", nodes: ["💡 Idea", "⚙️ Action", "✅ Result"], prompt: text || "2D educational diagram" };
+  const words = String(text || "").replace(/[^\w\s]/g, "").split(/\s+/).filter((w) => w.length > 3).slice(0, 3);
+  const nodes = words.length >= 2 ? words.map((w) => "• " + w.slice(0, 12)) : ["💡 Concept", "✨ Explained"];
+  return { scene: "flow", label: words[0] ? words[0].slice(0, 16) : "Visual Flow", mood: "flow", nodes, prompt: text || "2D educational diagram" };
 }
 
 function drawHeart(c, x, y, sz, alpha, col) {

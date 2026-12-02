@@ -1,4 +1,4 @@
-import os, io, re, uuid, time, glob, asyncio, json, base64, threading, urllib.request, urllib.parse, urllib.error
+import os, io, re, sys, uuid, time, glob, shutil, asyncio, json, base64, tempfile, threading, subprocess, urllib.request, urllib.parse, urllib.error
 from flask import Flask, render_template, request, jsonify, send_file
 from dotenv import load_dotenv
 from google import genai
@@ -360,9 +360,10 @@ def explain_clips():
     """Return expressive animation storyboards for each spoken point when Best Explanation mode is enabled."""
     data = request.get_json(silent=True) or {}
     slides = data.get("slides") or []
+    topic = str(data.get("topic") or "").strip()[:120]
     if not slides or not isinstance(slides, list):
         return jsonify(error="No slides provided."), 400
-    payload = [{"slide": i + 1, "points": [str(p)[:240] for p in (sl or [])[:10]]} for i, sl in enumerate(slides[:20])]
+    payload = {"topic": topic, "slides": [{"slide": i + 1, "points": [str(p)[:240] for p in (sl or [])[:10]]} for i, sl in enumerate(slides[:20])]}
     system = (
         "You are a visual animation director for a classroom explainer video. "
         "For EVERY point in each slide, choose the best visual animation storyboard to express the feeling, action, or concept in a corner mini-animation. "
@@ -402,7 +403,7 @@ def explain_clips():
         raw_slides = []
 
     out = []
-    for i, sl in enumerate(payload):
+    for i, sl in enumerate(payload["slides"]):
         entry = raw_slides[i] if isinstance(raw_slides, list) and i < len(raw_slides) else []
         src_sl = entry.get("points", []) if isinstance(entry, dict) else (entry if isinstance(entry, list) else [])
         sl_out = []
@@ -633,26 +634,49 @@ _poll_lock, _poll_last = threading.Lock(), 0.0
 
 
 def _pollinations(prompt):
-    """Generated image. Anonymous use allows ~1 image / 15 s, so calls are spaced out and retried."""
+    """Generated image fallback."""
     global _poll_last
     qs = urllib.parse.quote(prompt)
     pkey = os.getenv("POLLINATIONS_API_KEY", "").strip()
     if pkey and not pkey.startswith("paste_"):
         return _data_uri(*_get("https://gen.pollinations.ai/image/%s?width=800&height=800&key=%s" % (qs, pkey), timeout=60))
-    raise RuntimeError("skipped (anonymous service adds a watermark); use Cloudflare")
-    url = "https://image.pollinations.ai/prompt/%s?width=800&height=800&nologo=true" % qs
+    url = "https://image.pollinations.ai/prompt/%s?width=640&height=640&nologo=true" % qs
     with _poll_lock:
-        for _ in range(3):
-            wait = 16 - (time.time() - _poll_last)
+        for _ in range(2):
+            wait = 5 - (time.time() - _poll_last)
             if wait > 0:
                 time.sleep(wait)
             _poll_last = time.time()
             try:
-                return _data_uri(*_get(url, timeout=60))
+                return _data_uri(*_get(url, timeout=30))
             except urllib.error.HTTPError as e:
                 if e.code not in (429, 500, 502, 503, 504):
                     raise
         raise RuntimeError("image service busy")
+
+
+def _gemini_svg(desc, style):
+    """Crisp watermark-free vector SVG illustration via Gemini when image APIs hit quota."""
+    style_hint = {
+        "2d": "flat 2D vector cartoon illustration with vibrant soft gradients and clean shapes",
+        "3d": "stylized 3D-shaded vector illustration with radial highlights and soft drop shadows",
+        "cinematic": "dramatic moody vector artwork with rich lighting gradients and depth",
+    }.get(style, "colourful 2D vector illustration")
+    prompt = (
+        f"Create a rich, expressive, colourful {style_hint} as valid SVG (viewBox='0 0 800 600', width='800', height='600') "
+        f"showing: {desc}. Include a pleasant background, main subject(s) with accurate shapes and warm colours. "
+        "CRITICAL: Do NOT include ANY <text> elements, letters, words, or numbers in the SVG. "
+        "Return ONLY raw <svg ...>...</svg> XML without markdown fences."
+    )
+    resp = gemini_call(contents=prompt, config=types.GenerateContentConfig(max_output_tokens=4096))
+    txt = (resp.text or "").strip()
+    m = re.search(r"<svg[\s\S]*?</svg>", txt, flags=re.I)
+    if not m:
+        raise ValueError("Gemini did not return valid SVG")
+    svg = m.group(0)
+    if "xmlns=" not in svg:
+        svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
 
 
 def _commons(q):
@@ -685,7 +709,7 @@ def _cloudflare(prompt):
         raise NoKeys("no CF_ACCOUNT_ID / CF_API_TOKEN in .env")
     req = urllib.request.Request(
         "https://api.cloudflare.com/client/v4/accounts/%s/ai/run/@cf/black-forest-labs/flux-1-schnell" % acct,
-        data=json.dumps({"prompt": prompt[:1500], "steps": 8}).encode(),
+        data=json.dumps({"prompt": prompt[:1500], "steps": 4}).encode(),
         headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -752,18 +776,25 @@ def image():
     scene = "%s%s%s" % (pre, base_desc, suf)
     cf_ready = True
     if not uri:
-        for attempt in range(2):
-            try:
-                uri = _cloudflare(scene + VARIANTS[(n + attempt) % len(VARIANTS)])
-                break
-            except NoKeys as e:  # keys missing
-                why.append("cloudflare: %s" % e)
-                cf_ready = False
-                break
-            except Exception as e:
-                why.append("cloudflare: %s" % e)
-                time.sleep(2)
-    if not uri and not cf_ready:  # Pollinations adds a watermark and is slow, so it is only a fallback
+        try:
+            uri = _cloudflare(scene + VARIANTS[n % len(VARIANTS)])
+        except NoKeys as e:
+            why.append("cloudflare: %s" % e)
+        except Exception as e:
+            why.append("cloudflare: %s" % e)
+    if not uri and style == "photo":
+        try:
+            uri = _commons(q or base_desc)
+            if not uri:
+                why.append("commons: no photo found")
+        except Exception as e:
+            why.append("commons: %s" % e)
+    if not uri and style != "photo":
+        try:
+            uri = _gemini_svg(base_desc, style)
+        except Exception as e:
+            why.append("svg: %s" % e)
+    if not uri:
         try:
             uri = _pollinations(scene)
         except Exception as e:
@@ -773,6 +804,120 @@ def image():
     else:
         app.logger.warning("image failed for %r: %s", q or p, "; ".join(why))
     return jsonify(url=uri, why="; ".join(why)[:300])
+
+
+@app.route("/smartboard")
+def smartboard():
+    return render_template("smartboard.html")
+
+
+@app.route("/ocr_code", methods=["POST"])
+def ocr_code():
+    """Read handwritten pencil code from the Smart TV canvas into runnable source code."""
+    data = request.get_json(silent=True) or {}
+    img_uri = str(data.get("image") or "")
+    lang = str(data.get("language") or "python").lower()
+    if "," not in img_uri:
+        return jsonify(error="No canvas image received."), 400
+    try:
+        raw = base64.b64decode(img_uri.split(",", 1)[1])
+    except Exception:
+        return jsonify(error="Invalid image data."), 400
+    prompt = (
+        f"You are reading handwritten programming code written with a stylus/pencil on a Smart Board. "
+        f"Target programming language: {lang}. "
+        "Transcribe the handwritten code accurately into clean, properly indented, runnable source code in that language. "
+        "Fix minor handwriting ambiguities (like missing semicolons or brackets if clearly intended, or preserve exact logic). "
+        "Return ONLY the raw source code text with NO markdown code fences and NO explanation."
+    )
+    try:
+        resp = gemini_call(
+            contents=[types.Part.from_bytes(data=raw, mime_type="image/png"), prompt],
+            config=types.GenerateContentConfig(max_output_tokens=2048),
+        )
+        code = (resp.text or "").strip()
+        code = re.sub(r"^```[a-zA-Z0-9+#]*\s*", "", code)
+        code = re.sub(r"\s*```$", "", code).strip()
+        return jsonify(code=code)
+    except errors.APIError as e:
+        return api_error_response(e)
+    except Exception as e:
+        return jsonify(error="Could not read handwritten code: %s" % str(e)[:160]), 500
+
+
+@app.route("/run_code", methods=["POST"])
+def run_code():
+    """Execute Python/JavaScript natively, or compile/run C++/C/Java locally or via Smart Compiler."""
+    data = request.get_json(silent=True) or {}
+    lang = str(data.get("language") or "python").lower()
+    code = str(data.get("code") or "")
+    stdin = str(data.get("stdin") or "")
+    if not code.strip():
+        return jsonify(error="Code editor is empty."), 400
+    if len(code) > 20000:
+        return jsonify(error="Code is too long."), 400
+
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            if lang == "python":
+                fp = os.path.join(tmp, "main.py")
+                with open(fp, "w", encoding="utf-8") as f:
+                    f.write(code)
+                p = subprocess.run([sys.executable, fp], input=stdin, capture_output=True, text=True, timeout=6)
+                return jsonify(stdout=p.stdout, stderr=p.stderr, code=p.returncode, engine="Python (local)")
+
+            if lang in ("javascript", "js"):
+                node = shutil.which("node")
+                if node:
+                    fp = os.path.join(tmp, "main.js")
+                    with open(fp, "w", encoding="utf-8") as f:
+                        f.write(code)
+                    p = subprocess.run([node, fp], input=stdin, capture_output=True, text=True, timeout=6)
+                    return jsonify(stdout=p.stdout, stderr=p.stderr, code=p.returncode, engine="Node.js (local)")
+
+            if lang in ("cpp", "c") and shutil.which("g++" if lang == "cpp" else "gcc"):
+                comp = shutil.which("g++" if lang == "cpp" else "gcc")
+                src = os.path.join(tmp, "main." + ("cpp" if lang == "cpp" else "c"))
+                exe = os.path.join(tmp, "main.exe")
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                c = subprocess.run([comp, src, "-o", exe], capture_output=True, text=True, timeout=10)
+                if c.returncode != 0:
+                    return jsonify(stdout="", stderr=c.stderr, code=c.returncode, engine=f"{lang.upper()} (local)")
+                p = subprocess.run([exe], input=stdin, capture_output=True, text=True, timeout=6)
+                return jsonify(stdout=p.stdout, stderr=p.stderr, code=p.returncode, engine=f"{lang.upper()} (local)")
+
+            if lang == "java" and shutil.which("javac") and shutil.which("java"):
+                m = re.search(r"public\s+class\s+([A-Za-z_]\w*)", code)
+                cls = m.group(1) if m else "Main"
+                src = os.path.join(tmp, cls + ".java")
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(code)
+                c = subprocess.run([shutil.which("javac"), src], capture_output=True, text=True, timeout=12)
+                if c.returncode != 0:
+                    return jsonify(stdout="", stderr=c.stderr, code=c.returncode, engine="Java (local)")
+                p = subprocess.run([shutil.which("java"), "-cp", tmp, cls], input=stdin, capture_output=True, text=True, timeout=6)
+                return jsonify(stdout=p.stdout, stderr=p.stderr, code=p.returncode, engine="Java (local)")
+        except subprocess.TimeoutExpired:
+            return jsonify(stdout="", stderr="Execution timed out (limit: 6 seconds).", code=1, engine="Local")
+
+    # Smart Compiler fallback for C++ / Java / C when local compiler isn't installed on this PC
+    try:
+        sys_msg = (
+            f"Act as a strict {lang.upper()} compiler and runtime. "
+            "Check the user's code for any syntax, type, or compile errors first. "
+            "If valid, trace execution carefully using the provided stdin and return exact stdout. "
+            'Return ONLY JSON: {"compile_error":"","stdout":"","stderr":""}.'
+        )
+        resp = gemini_call(
+            contents=json.dumps({"language": lang, "code": code, "stdin": stdin}),
+            config=types.GenerateContentConfig(system_instruction=sys_msg, max_output_tokens=2048, response_mime_type="application/json"),
+        )
+        res = json.loads((resp.text or "").strip().removeprefix("```json").removesuffix("```").strip())
+        err = res.get("compile_error") or res.get("stderr") or ""
+        return jsonify(stdout=res.get("stdout") or "", stderr=err, code=1 if err else 0, engine=f"{lang.upper()} (Smart Compiler)")
+    except Exception as e:
+        return jsonify(error="Compiler error: %s" % str(e)[:160]), 500
 
 
 if __name__ == "__main__":

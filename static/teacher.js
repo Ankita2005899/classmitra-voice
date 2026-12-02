@@ -719,17 +719,18 @@ function drawResult() {
   ctx.fillStyle = "#14213d"; ctx.font = `600 27px ${UIF}`; ctx.fillText(`You answered ${L.score} of ${L.n} questions correctly`, BX + BW / 2, BY + BH / 2 + 4); ctx.fillText("on the first try.", BX + BW / 2, BY + BH / 2 + 40);
   ctx.fillStyle = "#6a7388"; ctx.font = `500 21px ${UIF}`; ctx.fillText("Press “Generate & Start lesson video” to play again.", BX + BW / 2, BY + BH / 2 + 96); ctx.textAlign = "left";
 }
-function ensureClips() {
+function ensureClips(spokenSlides) {
   if (!window.Studio || !window.Explain) return Promise.resolve([]);
   const d = window.Studio.lessonData();
   if (!d.points || !d.points.length) return Promise.resolve([]);
-  const slides = d.points.map((sl) => sl.map((p) => p.text));
-  const key = JSON.stringify(slides);
+  const topic = (d.points[0] && d.points[0][0] && d.points[0][0].text) || "";
+  const slides = spokenSlides || d.points.map((sl) => sl.map((p) => p.text));
+  const key = JSON.stringify([topic, slides]);
   if (clipCache.has(key)) return clipCache.get(key);
   const p = fetch("/explain_clips", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ slides }),
+    body: JSON.stringify({ slides, topic }),
   })
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
@@ -747,8 +748,10 @@ function activeClip() {
   if (!window.Explain) return null;
   const sl = L.clips && L.clips[L.i];
   if (sl && sl[L.part] && sl[L.part].scene) return sl[L.part];
-  const txt = L.parts[L.part] || (window.Studio && (window.Studio.lessonData().points[L.i] || [])[L.part]?.text) || "";
-  return window.Explain.inferClip(txt);
+  const d = window.Studio && window.Studio.lessonData();
+  const topic = (d && d.points && d.points[0] && d.points[0][0] && d.points[0][0].text) || "";
+  const txt = L.parts[L.part] || (d && (d.points[L.i] || [])[L.part]?.text) || "";
+  return window.Explain.inferClip(txt, topic);
 }
 
 function caption(text, big) {
@@ -889,8 +892,11 @@ async function start() {
     if (my !== runId) return;
     const data = window.Studio.lessonData();
     await buildSlides(data);
-    const [lessonRes] = await Promise.all([window.Studio.fetchLesson(), bestMode ? ensureClips() : Promise.resolve([])]);
-    L.lesson = lessonRes; if (my !== runId) return;
+    L.lesson = await window.Studio.fetchLesson(); if (my !== runId) return;
+    if (bestMode && L.lesson && L.lesson.slides) {
+      await ensureClips(L.lesson.slides.map((s) => s.parts || []));
+      if (my !== runId) return;
+    }
     L.score = 0; L.n = data.slides.length; setupAudio(); await ac.resume(); startRec(); msg.textContent = ""; $("tplay").textContent = "↺ Restart lesson video";
     for (let i = 0; i < L.n; i++) { if (!(await teachSlide(i, my))) return; if (!(await askQuestion(i, my))) return; }
     L.state = "done"; if (rec && rec.state !== "inactive") rec.stop();
@@ -909,7 +915,7 @@ if ($("tbest")) {
     $("tbest").classList.toggle("active", bestMode);
     $("tbest").setAttribute("aria-pressed", String(bestMode));
     $("tbest").textContent = bestMode ? "✨ Best Explanation: ON" : "✨ Best Explanation: OFF";
-    if (bestMode) ensureClips();
+    if (bestMode) ensureClips(L.lesson && L.lesson.slides ? L.lesson.slides.map((s) => s.parts || []) : null);
   };
 }
 
