@@ -6,7 +6,7 @@ const BX = 352, BY = 16, BW = 912, BH = 513;
 const UIF = "'Segoe UI','Nirmala UI',sans-serif";
 const tau = new Audio();
 let ac, an, buf, fbuf, dest, rec, chunks = [], sm = 0, gs = 0, hi = 0.5, peak = 0.05, audioOn = false, runId = 0, prog = () => 0;
-let laserPos = { x: BX + BW * 0.25, y: BY + BH * 0.3 };
+let laserPos = { x: BX + BW * 0.25, y: BY + BH * 0.3 }, pointerHand = { x: 240, y: 690, lift: 0 };
 const L = { state: "idle", lesson: null, i: 0, n: 0, parts: [], reads: [], pf: 0, cum: [], total: 0, part: 0, frac: 0, canv: [], wps: [], score: 0, q: null, wrong: [], hover: -1, fb: null, revealed: false, opt: [], pick: null };
 
 /* ================= helpers ================= */
@@ -17,6 +17,11 @@ function wrap(c, text, maxW) {
   lines.push(cur); return lines;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shadeRgb = (rgb, f) => {
+  const m = String(rgb).match(/\d+/g); if (!m) return rgb;
+  const c = (v) => lim(Math.round(f >= 1 ? v + (255 - v) * (f - 1) : v * f), 0, 255);
+  return `rgb(${c(+m[0])},${c(+m[1])},${c(+m[2])})`;
+};
 
 /* ================= slides drawn onto the screen (enlarged text, completely steady) ================= */
 const imgs = new Map();
@@ -83,22 +88,22 @@ async function refresh() {
 
 /* ================= 12 Real Human Teacher Presenters + Custom Photo ================= */
 const FACES = [
-  { id: "priya",     name: "Priya",      role: "Classic Teacher",  tone: "teacher",     gender: "female", img: "/static/faces/priya.jpg",     lx: 0.450, ly: 0.340, rx: 0.570, ry: 0.340, mx: 0.510, my: 0.450, mw: 0.120 },
-  { id: "ananya",    name: "Ananya",     role: "Modern Educator",  tone: "teacher",     gender: "female", img: "/static/faces/ananya.jpg",    lx: 0.449, ly: 0.293, rx: 0.559, ry: 0.293, mx: 0.505, my: 0.404, mw: 0.118 },
+  { id: "priya",     name: "Priya",      role: "Classic Teacher",  tone: "teacher",     gender: "female", img: "/static/faces/priya.jpg",     lx: 0.407, ly: 0.344, rx: 0.553, ry: 0.344, mx: 0.485, my: 0.479, mw: 0.141 },
+  { id: "ananya",    name: "Ananya",     role: "Modern Educator",  tone: "teacher",     gender: "female", img: "/static/faces/ananya.jpg",    lx: 0.455, ly: 0.345, rx: 0.568, ry: 0.345, mx: 0.508, my: 0.448, mw: 0.120 },
   { id: "meera",     name: "Meera",      role: "Warm Mentor",      tone: "teacher",     gender: "female", img: "/static/faces/meera.jpg",     lx: 0.434, ly: 0.378, rx: 0.584, ry: 0.375, mx: 0.511, my: 0.528, mw: 0.138 },
-  { id: "kavita",    name: "Dr. Kavita", role: "Science Prof",     tone: "scientist",   gender: "female", img: "/static/faces/kavita.jpg",    lx: 0.425, ly: 0.348, rx: 0.572, ry: 0.348, mx: 0.500, my: 0.452, mw: 0.135 },
-  { id: "riya",      name: "Riya",       role: "Friendly Tutor",   tone: "shopkeeper",  gender: "female", img: "/static/faces/riya.jpg",      lx: 0.457, ly: 0.198, rx: 0.551, ry: 0.197, mx: 0.505, my: 0.286, mw: 0.092 },
-  { id: "zoya",      name: "Zoya",       role: "Creative Coach",   tone: "teacher",     gender: "female", img: "/static/faces/zoya.jpg",      lx: 0.425, ly: 0.342, rx: 0.562, ry: 0.342, mx: 0.498, my: 0.444, mw: 0.125 },
+  { id: "kavita",    name: "Dr. Kavita", role: "Science Prof",     tone: "scientist",   gender: "female", img: "/static/faces/kavita.jpg",    lx: 0.410, ly: 0.350, rx: 0.580, ry: 0.350, mx: 0.500, my: 0.530, mw: 0.155 },
+  { id: "riya",      name: "Riya",       role: "Friendly Tutor",   tone: "shopkeeper",  gender: "female", img: "/static/faces/riya.jpg",      lx: 0.547, ly: 0.231, rx: 0.655, ry: 0.231, mx: 0.598, my: 0.344, mw: 0.100 },
+  { id: "zoya",      name: "Zoya",       role: "Creative Coach",   tone: "teacher",     gender: "female", img: "/static/faces/zoya.jpg",      lx: 0.422, ly: 0.354, rx: 0.584, ry: 0.357, mx: 0.501, my: 0.512, mw: 0.128 },
   { id: "neha",      name: "Neha Dadi",  role: "Storyteller",      tone: "storyteller", gender: "female", img: "/static/faces/neha.jpg",      lx: 0.426, ly: 0.352, rx: 0.572, ry: 0.352, mx: 0.502, my: 0.488, mw: 0.135 },
-  { id: "aarav",     name: "Aarav",      role: "Tech Mentor",      tone: "teacher",     gender: "male",   img: "/static/faces/aarav.jpg",     lx: 0.457, ly: 0.336, rx: 0.573, ry: 0.335, mx: 0.518, my: 0.448, mw: 0.134 },
-  { id: "vikram",    name: "Vikram",     role: "Principal",        tone: "principal",   gender: "male",   img: "/static/faces/vikram.jpg",    lx: 0.439, ly: 0.283, rx: 0.556, ry: 0.283, mx: 0.500, my: 0.400, mw: 0.095 },
-  { id: "rohan",     name: "Dr. Rohan",  role: "Scientist",        tone: "scientist",   gender: "male",   img: "/static/faces/rohan.jpg",     lx: 0.444, ly: 0.283, rx: 0.551, ry: 0.279, mx: 0.501, my: 0.381, mw: 0.095 },
-  { id: "kabir",     name: "Kabir",      role: "Sports Coach",     tone: "cricketer",   gender: "male",   img: "/static/faces/kabir.jpg",     lx: 0.432, ly: 0.312, rx: 0.558, ry: 0.312, mx: 0.498, my: 0.422, mw: 0.120 },
-  { id: "siddharth", name: "Prof. Sid",  role: "Senior Professor", tone: "principal",   gender: "male",   img: "/static/faces/siddharth.jpg", lx: 0.444, ly: 0.354, rx: 0.559, ry: 0.354, mx: 0.505, my: 0.487, mw: 0.145 },
+  { id: "aarav",     name: "Aarav",      role: "Tech Mentor",      tone: "teacher",     gender: "male",   img: "/static/faces/aarav.jpg",     lx: 0.434, ly: 0.292, rx: 0.580, ry: 0.290, mx: 0.505, my: 0.436, mw: 0.155 },
+  { id: "vikram",    name: "Vikram",     role: "Principal",        tone: "principal",   gender: "male",   img: "/static/faces/vikram.jpg",    lx: 0.444, ly: 0.285, rx: 0.553, ry: 0.283, mx: 0.501, my: 0.398, mw: 0.088 },
+  { id: "rohan",     name: "Dr. Rohan",  role: "Scientist",        tone: "scientist",   gender: "male",   img: "/static/faces/rohan.jpg",     lx: 0.435, ly: 0.342, rx: 0.573, ry: 0.344, mx: 0.500, my: 0.462, mw: 0.134 },
+  { id: "kabir",     name: "Kabir",      role: "Sports Coach",     tone: "cricketer",   gender: "male",   img: "/static/faces/kabir.jpg",     lx: 0.485, ly: 0.350, rx: 0.605, ry: 0.345, mx: 0.548, my: 0.478, mw: 0.143 },
+  { id: "siddharth", name: "Prof. Sid",  role: "Senior Professor", tone: "principal",   gender: "male",   img: "/static/faces/siddharth.jpg", lx: 0.444, ly: 0.354, rx: 0.559, ry: 0.354, mx: 0.505, my: 0.487, mw: 0.155 },
 ];
 let activeFaceId = FACES[0].id;
 const presenterCache = new Map();
-const customFace = { img: null, fm: null, marks: [], bgRGB: [20, 30, 50], prepared: null, thumb: null };
+const customFace = { img: null, fm: null, marks: [], bgRGB: [20, 30, 50], prepared: null };
 
 function currentFace() { return FACES.find((f) => f.id === activeFaceId) || FACES[0]; }
 function voiceGender() {
@@ -109,11 +114,11 @@ function voiceGender() {
   return currentFace().gender;
 }
 
-/* ================= human portrait processing (clean background removal + lip/lid sampling) ================= */
-function patchColor(im, px, py) {
+/* ================= human portrait processing (intact shoulders/blazer + localized jaw + color sampling) ================= */
+function patchColor(im, nx, ny) {
   const c = document.createElement("canvas"); c.width = c.height = 1; const x = c.getContext("2d");
-  const sx = lim(px - 4, 0, Math.max(0, im.width - 8)), sy = lim(py - 4, 0, Math.max(0, im.height - 8));
-  x.drawImage(im, sx, sy, Math.min(8, im.width), Math.min(8, im.height), 0, 0, 1, 1);
+  const px = lim(nx * im.width - 4, 0, Math.max(0, im.width - 8)), py = lim(ny * im.height - 4, 0, Math.max(0, im.height - 8));
+  x.drawImage(im, px, py, Math.min(8, im.width), Math.min(8, im.height), 0, 0, 1, 1);
   const d = x.getImageData(0, 0, 1, 1).data;
   return `rgb(${d[0]},${d[1]},${d[2]})`;
 }
@@ -124,60 +129,55 @@ function buildPresenterBuffer(im, landmarks, removeBg) {
   x.drawImage(im, 0, 0, W, H);
   try {
     const id = x.getImageData(0, 0, W, H), d = id.data;
-    const corner = (px, py) => { const i = (py * W + px) * 4; return [d[i], d[i + 1], d[i + 2]]; };
-    const cs = [corner(8, 8), corner(W - 9, 8), corner(8, H - 9), corner(W - 9, H - 9)];
-    const bg = [0, 1, 2].map((k) => (cs[0][k] + cs[1][k]) / 2);
     if (removeBg) {
-      // Flood-fill outer background from top & side edges with smooth feathering
-      const T2 = 44 * 44, vis = new Uint8Array(W * H), q = new Int32Array(W * H); let h = 0, t = 0;
+      // Optional flood-fill ONLY for custom uploaded user photos with bright/plain backgrounds
+      const corner = (px, py) => { const i = (py * W + px) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+      const cs = [corner(8, 8), corner(W - 9, 8)];
+      const bg = [0, 1, 2].map((k) => (cs[0][k] + cs[1][k]) / 2);
+      const T2 = 40 * 40, vis = new Uint8Array(W * H), q = new Int32Array(W * H); let h = 0, t = 0;
       const dist2 = (i) => { const dr = d[i * 4] - bg[0], dg = d[i * 4 + 1] - bg[1], db = d[i * 4 + 2] - bg[2]; return dr * dr + dg * dg + db * db; };
       const push = (i) => { if (!vis[i] && dist2(i) < T2) { vis[i] = 1; q[t++] = i; } };
       for (let k = 0; k < W; k++) { push(k); push(W + k); }
-      for (let k = 0; k < H * 0.78; k++) { push(k * W); push(k * W + W - 1); }
+      for (let k = 0; k < H * 0.72; k++) { push(k * W); push(k * W + W - 1); }
       while (h < t) {
         const i = q[h++], px = i % W, py = (i / W) | 0;
         if (px > 0) push(i - 1); if (px < W - 1) push(i + 1);
         if (py > 0) push(i - W); if (py < H - 1) push(i + W);
       }
       for (let i = 0; i < W * H; i++) if (vis[i]) d[i * 4 + 3] = 0;
-      // Soft 2px anti-aliased edge
-      const alpha = new Uint8Array(W * H);
-      for (let i = 0; i < W * H; i++) alpha[i] = d[i * 4 + 3];
-      for (let py = 1; py < H - 1; py++) for (let px = 1; px < W - 1; px++) {
-        const i = py * W + px;
-        if (alpha[i] && (!alpha[i - 1] || !alpha[i + 1] || !alpha[i - W] || !alpha[i + W])) d[i * 4 + 3] = 115;
-      }
     }
-    // Soft left/right/bottom fade so the presenter blends naturally onto the studio floor
+    // Smooth studio vignette on outer border ONLY — keeps 100% of blazer, shoulders & torso intact!
     for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
-      const fx = lim(Math.min(px / (W * 0.08), (W - 1 - px) / (W * 0.08)), 0, 1);
-      const fy = py > H * 0.88 ? lim((H - 1 - py) / (H * 0.12), 0, 1) : 1;
-      const ft = py < H * 0.04 ? lim(py / (H * 0.04), 0, 1) : 1;
-      d[(py * W + px) * 4 + 3] *= fx * fy * ft;
+      const fx = lim(Math.min(px / (W * 0.11), (W - 1 - px) / (W * 0.11)), 0, 1);
+      const ft = py < H * 0.06 ? lim(py / (H * 0.06), 0, 1) : 1;
+      const fb = py > H * 0.88 ? lim((H - 1 - py) / (H * 0.12), 0, 1) : 1;
+      d[(py * W + px) * 4 + 3] *= fx * ft * fb;
     }
     x.putImageData(id, 0, 0);
   } catch (_) {}
 
-  // Build feathered lower-jaw patch around the real lower lip + chin for lifelike speech movement
+  // Feathered lower-lip + chin patch ONLY (never shifts neck or blazer!)
   const mx = landmarks.mx * W, my = landmarks.my * H, mw = landmarks.mw * W;
-  const jw = Math.round(mw * 1.45), jh = Math.round(mw * 0.95);
-  const jx = Math.round(mx - jw / 2), jy = Math.round(my - 1);
+  const jw = Math.round(mw * 1.18), jh = Math.round(mw * 0.56);
+  const jx = Math.round(mx - jw / 2), jy = Math.round(my);
   const jaw = document.createElement("canvas"); jaw.width = jw; jaw.height = jh;
   const jctx = jaw.getContext("2d");
   jctx.drawImage(c, jx, jy, jw, jh, 0, 0, jw, jh);
   try {
     const jid = jctx.getImageData(0, 0, jw, jh), jd = jid.data;
     for (let py = 0; py < jh; py++) for (let px = 0; px < jw; px++) {
-      const nx = (px / jw - 0.5) * 2, ny = (py / jh - 0.42) * 2;
-      const edge = lim((1 - Math.hypot(nx, ny * 0.9)) / 0.35, 0, 1);
+      const nx = (px / jw - 0.5) * 2, ny = (py / jh - 0.38) * 2;
+      const edge = Math.pow(lim((1 - Math.hypot(nx, ny * 0.95)) / 0.42, 0, 1), 1.3);
       const topFade = py < 3 ? py / 3 : 1;
       jd[(py * jw + px) * 4 + 3] *= edge * topFade;
     }
     jctx.putImageData(jid, 0, 0);
   } catch (_) {}
 
-  const lidColor = patchColor(im, landmarks.lx * im.width, (landmarks.ly - 0.025) * im.height);
-  return { canvas: c, W, H, jaw, jx, jy, jw, jh, lm: landmarks, lidColor };
+  const lidColor = patchColor(im, landmarks.lx, landmarks.ly - 0.025);
+  const skinColor = patchColor(im, landmarks.lx - 0.04, (landmarks.ly + landmarks.my) * 0.52);
+  const sleeveColor = patchColor(im, Math.min(0.84, landmarks.mx + 0.24), Math.min(0.92, landmarks.my + 0.40));
+  return { canvas: c, W, H, jaw, jx, jy, jw, jh, lm: landmarks, lidColor, skinColor, sleeveColor };
 }
 
 function getPresenter(face) {
@@ -186,7 +186,7 @@ function getPresenter(face) {
   presenterCache.set(face.id, rec);
   const im = new Image();
   im.onload = () => {
-    rec.data = buildPresenterBuffer(im, face, true);
+    rec.data = buildPresenterBuffer(im, face, false);
     rec.ready = true;
   };
   im.src = face.img;
@@ -206,71 +206,131 @@ function prepareCustomPresenter() {
   return (customFace.prepared = buildPresenterBuffer(im, lm, bgRem));
 }
 
-/* ================= drawing the human presenter (no robotic shapes!) ================= */
+/* ================= natural shaded pointing arm & pointer wand ================= */
+function drawNaturalPointerArm(pres, handX, handY, targetX, targetY, lift, anchorX, anchorY) {
+  if (lift < 0.03) return null;
+  const sleeve = pres.sleeveColor, sleeveDark = shadeRgb(sleeve, 0.72), sleeveLight = shadeRgb(sleeve, 1.18);
+  const skin = pres.skinColor, skinDark = shadeRgb(skin, 0.78), skinLight = shadeRgb(skin, 1.10);
+  const ang = Math.atan2(targetY - handY, targetX - handX);
+
+  ctx.save();
+  ctx.globalAlpha = lim(lift * 1.25, 0, 1);
+
+  // Smooth forearm emerging from presenter's right sleeve toward wrist (soft gradient shading, zero black outlines)
+  const wx = handX - Math.cos(ang) * 16, wy = handY - Math.sin(ang) * 16;
+  const ex = anchorX + (wx - anchorX) * 0.42 - 14, ey = Math.max(anchorY, wy) + 28;
+  const drawTaper = (x0, y0, x1, y1, r0, r1) => {
+    const ddx = x1 - x0, ddy = y1 - y0, len = Math.hypot(ddx, ddy) || 1, nx = -ddy / len, ny = ddx / len;
+    const gr = ctx.createLinearGradient(x0 + nx * r0, y0 + ny * r0, x0 - nx * r0, y0 - ny * r0);
+    gr.addColorStop(0, sleeveLight); gr.addColorStop(0.55, sleeve); gr.addColorStop(1, sleeveDark);
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.moveTo(x0 + nx * r0, y0 + ny * r0);
+    ctx.lineTo(x1 + nx * r1, y1 + ny * r1);
+    ctx.arc(x1, y1, r1, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+    ctx.lineTo(x0 - nx * r0, y0 - ny * r0);
+    ctx.arc(x0, y0, r0, Math.atan2(-ny, -nx), Math.atan2(ny, nx), false);
+    ctx.closePath(); ctx.fill();
+  };
+  drawTaper(anchorX, anchorY, ex, ey, 26, 20);
+  drawTaper(ex, ey, wx, wy, 20, 14);
+
+  // Subtle soft white shirt cuff peek at wrist
+  const ux = Math.cos(ang), uy = Math.sin(ang);
+  ctx.strokeStyle = "rgba(245, 245, 250, 0.85)"; ctx.lineWidth = 5; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(wx - uy * 11, wy + ux * 11); ctx.lineTo(wx + uy * 11, wy - ux * 11); ctx.stroke();
+
+  // Hand + sleek presenter pointer wand aimed directly along `ang`
+  ctx.save();
+  ctx.translate(handX, handY);
+  ctx.rotate(ang);
+
+  // Palm behind wand
+  const hg = ctx.createLinearGradient(0, -14, 0, 14);
+  hg.addColorStop(0, skinLight); hg.addColorStop(1, skinDark);
+  ctx.fillStyle = hg;
+  rr(ctx, -16, -11, 28, 22, 9); ctx.fill();
+
+  // Sleek tapered dark-graphite & silver pointer wand
+  const wg = ctx.createLinearGradient(-14, -4, 98, 4);
+  wg.addColorStop(0, "#1c202a"); wg.addColorStop(0.65, "#424a5e"); wg.addColorStop(1, "#cfd6e6");
+  ctx.fillStyle = wg;
+  ctx.beginPath();
+  ctx.moveTo(-14, -3.5); ctx.lineTo(96, -1.3); ctx.lineTo(96, 1.3); ctx.lineTo(-14, 3.5); ctx.closePath();
+  ctx.fill();
+  // Glowing red laser emitter tip
+  ctx.fillStyle = "#ff4444";
+  ctx.beginPath(); ctx.arc(97, 0, 2.8, 0, Math.PI * 2); ctx.fill();
+
+  // Natural index finger extending along pointer + curled fingers & thumb gripping wand
+  ctx.fillStyle = skin;
+  rr(ctx, 2, -9, 24, 7.5, 3.7); ctx.fill(); // index finger guiding wand
+  for (let k = 0; k < 3; k++) {
+    ctx.fillStyle = k === 1 ? skinLight : skinDark;
+    rr(ctx, -1, -2 + k * 5.2, 13 - k * 1.5, 5.2, 2.6); ctx.fill();
+  }
+  ctx.fillStyle = skinLight;
+  rr(ctx, -5, -13, 15, 7, 3.5); ctx.fill(); // thumb
+
+  ctx.restore();
+  ctx.restore();
+  return { x: handX + ux * 97, y: handY + uy * 97 };
+}
+
+/* ================= drawing the human presenter ================= */
 let yaw = 0;
-function drawHumanPresenter(open, amp, t) {
+function drawHumanPresenter(open, amp, t, activeTarget) {
   const mv = +$("tmove").value;
   const isCustom = activeFaceId === "custom" && customFace.img;
   const pres = isCustom ? prepareCustomPresenter() : getPresenter(currentFace()).data;
   if (!pres) return;
 
-  const targetYaw = L.state === "teaching" ? 1 : 0;
-  yaw += (targetYaw - yaw) * 0.06;
+  const teaching = L.state === "teaching" && !!activeTarget;
+  yaw += ((teaching ? 1 : 0) - yaw) * 0.06;
 
-  // Frame presenter waist-up in the left column (0..350), resting cleanly at floor line y=708
   const lm = pres.lm;
-  // Normalize scale so every face (whether wider like Riya or closer like Meera) fills nicely beside the screen
   const fScale = isCustom && $("fsize") ? +$("fsize").value : 1;
   const zoomRatio = lim(0.115 / Math.max(0.075, lm.mw), 0.85, 1.25) * fScale;
-  const dw = 380 * zoomRatio, dh = 380 * zoomRatio;
-  // Position horizontally centered at x=174, vertically placing mouth near y=340..360 so shoulders reach floor cleanly
-  const cx = 174 + Math.sin(t * 0.75) * 2.5 * mv;
-  const breathe = Math.sin(t * 1.45) * 1.8;
-  const tilt = (Math.sin(t * 1.05) * 0.016 * (0.4 + lim(gs * 2, 0, 1)) + yaw * 0.025) * mv;
+  const dw = 392 * zoomRatio, dh = 392 * zoomRatio;
+  const cx = 174 + Math.sin(t * 0.75) * 2 * mv;
+  const breathe = Math.sin(t * 1.45) * 1.6;
+  const tilt = (Math.sin(t * 1.05) * 0.015 * (0.4 + lim(gs * 2, 0, 1)) + yaw * 0.022) * mv;
   const dx = cx - dw * lm.mx;
-  const dy = Math.min(708 - dh, 355 - dh * lm.my) + breathe - amp * 2 * mv;
+  const dy = Math.min(708 - dh, 352 - dh * lm.my) + breathe - amp * 1.5 * mv;
 
-  // Soft studio rim light behind presenter
   ctx.save();
-  const halo = ctx.createRadialGradient(174, 340, 20, 174, 380, 220);
-  halo.addColorStop(0, "rgba(74, 128, 220, 0.22)");
-  halo.addColorStop(1, "rgba(13, 23, 48, 0)");
-  ctx.fillStyle = halo; ctx.fillRect(0, 80, BX - 6, 628);
-
-  // Clip strictly to the left presenter column so shoulder edges never invade the slide screen
+  // Clip cleanly at the screen border (BX - 6) & floor line (708)
   ctx.beginPath(); ctx.rect(0, 0, BX - 6, 708); ctx.clip();
-  ctx.translate(cx, dy + dh * 0.82);
+  ctx.save();
+  ctx.translate(cx, dy + dh * 0.84);
   ctx.rotate(tilt);
-  ctx.translate(-cx, -(dy + dh * 0.82));
+  ctx.translate(-cx, -(dy + dh * 0.84));
 
   const sx = dw / pres.W, sy = dh / pres.H;
   ctx.drawImage(pres.canvas, dx, dy, dw, dh);
 
-  // Realistic speech lip-sync: open mouth cavity + real lower-lip & chin motion
-  const oh = Math.min(open * 13 * +$("tstrength").value, 18);
-  if (oh > 0.7) {
+  // Smooth natural lip-sync without double-chin/neck shift
+  const oh = Math.min(open * 10 * +$("tstrength").value, 13);
+  if (oh > 0.6) {
     const mx = dx + lm.mx * dw, my = dy + lm.my * dh, mw = lm.mw * dw;
-    // Mouth cavity
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(mx - mw * 0.44, my);
-    ctx.quadraticCurveTo(mx, my - 1.5, mx + mw * 0.44, my);
-    ctx.quadraticCurveTo(mx, my + oh * 1.35, mx - mw * 0.44, my);
+    ctx.moveTo(mx - mw * 0.42, my);
+    ctx.quadraticCurveTo(mx, my - 1.2, mx + mw * 0.42, my);
+    ctx.quadraticCurveTo(mx, my + oh * 1.12, mx - mw * 0.42, my);
     ctx.closePath();
-    ctx.fillStyle = "#3a1016"; ctx.fill();
+    ctx.fillStyle = "#3c1016"; ctx.fill();
     ctx.clip();
-    // Subtle soft upper teeth + warm lower lip/tongue interior
-    ctx.fillStyle = "rgba(246, 242, 236, 0.82)";
-    ctx.fillRect(mx - mw * 0.34, my - 1, mw * 0.68, Math.min(oh * 0.42, 4.5));
-    ctx.fillStyle = "rgba(182, 86, 94, 0.75)";
-    ctx.beginPath(); ctx.ellipse(mx, my + oh * 0.9, mw * 0.25, oh * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(248, 244, 238, 0.70)";
+    ctx.fillRect(mx - mw * 0.30, my - 0.8, mw * 0.60, Math.min(oh * 0.35, 3.6));
+    ctx.fillStyle = "rgba(182, 86, 94, 0.72)";
+    ctx.beginPath(); ctx.ellipse(mx, my + oh * 0.78, mw * 0.22, oh * 0.28, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
-    // Shift real lower lip + chin patch smoothly downward
     ctx.drawImage(
       pres.jaw,
       dx + pres.jx * sx,
-      dy + pres.jy * sy + oh * 0.72,
+      dy + pres.jy * sy + oh * 0.62,
       pres.jw * sx,
       pres.jh * sy
     );
@@ -287,6 +347,28 @@ function drawHumanPresenter(open, amp, t) {
     }
   }
   ctx.restore();
+  ctx.restore();
+
+  // Foreground pointing arm + pointer stick in her/his hand aimed at the exact active line
+  const tgtLift = teaching ? 1 : 0;
+  pointerHand.lift += (tgtLift - pointerHand.lift) * 0.12;
+  const restHandX = cx + 52, restHandY = 675;
+  const aimHandX = 258, aimHandY = lim(activeTarget ? 395 + (activeTarget.y - BY) * 0.32 : 475, 395, 555);
+  pointerHand.x += ((teaching ? aimHandX : restHandX) - pointerHand.x) * 0.14;
+  pointerHand.y += ((teaching ? aimHandY : restHandY) - pointerHand.y) * 0.14;
+
+  const anchorX = Math.min(BX - 55, cx + dw * 0.24), anchorY = 650;
+  const tip = drawNaturalPointerArm(
+    pres,
+    pointerHand.x,
+    pointerHand.y,
+    activeTarget ? activeTarget.x : BX + 120,
+    activeTarget ? activeTarget.y : BY + 160,
+    pointerHand.lift,
+    anchorX,
+    anchorY
+  );
+  return tip;
 }
 
 /* ================= face gallery + custom photo upload ================= */
@@ -410,7 +492,6 @@ function pointerAt(w, pf) {
 }
 
 function slideView() {
-  // Completely steady zoom centered on the slide — never shifts or drifts during speech
   const z = lim(($("tzoom") ? +$("tzoom").value : 1.06) || 1.06, 1.0, 1.4);
   const sw = 1280 / z, sh = 720 / z;
   const sx = (1280 - sw) / 2, sy = (720 - sh) / 2;
@@ -461,6 +542,7 @@ function drawScene(open, amp, t) {
   const sl = L.canv[Math.min(L.i, L.canv.length - 1)];
   if (sl) ctx.drawImage(sl, view.sx, view.sy, view.sw, view.sh, BX, BY, BW, BH);
   else { ctx.fillStyle = "#f7f3ea"; ctx.fillRect(BX, BY, BW, BH); }
+  let activeTarget = null;
   if (w && w.kind !== "image") {
     const p = pointerAt(w, L.pf), ln = p.line;
     const hx = view.toX(ln.x - 8), hy = view.toY(ln.y - 2), hw = (ln.w + 16) * view.sc, hh = (ln.h + 4) * view.sc;
@@ -468,11 +550,13 @@ function drawScene(open, amp, t) {
     ctx.strokeStyle = "#ffd54a"; ctx.lineWidth = 2.5; ctx.stroke();
     const tx = view.toX(p.x), ty = view.toY(p.y);
     laserPos.x += (tx - laserPos.x) * 0.25; laserPos.y += (ty - laserPos.y) * 0.25;
+    activeTarget = laserPos;
   } else if (w && w.kind === "image") {
     const tx = view.toX(w.x + w.w * 0.5), ty = view.toY(w.y + w.h * 0.5);
     laserPos.x += (tx - laserPos.x) * 0.2; laserPos.y += (ty - laserPos.y) * 0.2;
     const hx = view.toX(w.x - 4), hy = view.toY(w.y - 4), hw = (w.w + 8) * view.sc, hh = (w.h + 8) * view.sc;
     ctx.strokeStyle = "#ffd54a"; ctx.lineWidth = 3; rr(ctx, hx, hy, hw, hh, 10); ctx.stroke();
+    activeTarget = laserPos;
   }
   if (["asking", "answering", "feedback"].includes(L.state) && L.q) drawQuiz();
   if (L.state === "done") drawResult();
@@ -486,14 +570,16 @@ function drawScene(open, amp, t) {
   else if (L.state === "feedback") cap = L.fb ? L.fb.text : "";
   else if (L.state === "done") cap = "Well done! You finished all the slides.";
   caption(cap, L.state === "teaching");
-  drawHumanPresenter(open, amp, t);
+  const wandTip = drawHumanPresenter(open, amp, t, activeTarget);
 
-  // Subtle presenter laser pointer dot on the active word/image
-  if (L.state === "teaching" && w) {
+  // Laser beam from the pointer wand in her hand straight to the active word/line
+  if (L.state === "teaching" && activeTarget && wandTip) {
     ctx.save();
-    const gr = ctx.createRadialGradient(laserPos.x, laserPos.y, 0, laserPos.x, laserPos.y, 13);
-    gr.addColorStop(0, "rgba(255, 70, 70, 0.95)"); gr.addColorStop(1, "rgba(255, 70, 70, 0)");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(laserPos.x, laserPos.y, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(255, 60, 60, 0.48)"; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(wandTip.x, wandTip.y); ctx.lineTo(activeTarget.x, activeTarget.y); ctx.stroke();
+    const gr = ctx.createRadialGradient(activeTarget.x, activeTarget.y, 0, activeTarget.x, activeTarget.y, 13);
+    gr.addColorStop(0, "rgba(255, 70, 70, 0.96)"); gr.addColorStop(1, "rgba(255, 70, 70, 0)");
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(activeTarget.x, activeTarget.y, 13, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 }
