@@ -73,11 +73,11 @@ function build(d) {
     T("title", 4.5, 16, withImg ? 58 : 91, 34, title, fitSize(title, withImg ? 58 : 91, 0.34 * H, hindi, 6.8, 3.6, true)),
     T("body", 4.5, 54, withImg ? 58 : 91, 30, line, fitSize(line, withImg ? 58 : 91, 0.30 * H, hindi, 3.8, 2.2)),
   ];
-  if (withImg) { const c = I.cover || {}, pc = P(c.query || title, `${c.prompt || ctx} | ${title}: ${strip(line).slice(0, 120)}`.slice(0, 600), 65, 11, 31, 78); pc.emoji = c.emoji || "🎓"; cover.push(pc); }
+  if (withImg) { const c = I.cover || {}, pc = P(c.query || title, (c.prompt || `${ctx} ${title}`).slice(0, 600), 65, 11, 31, 78); pc.emoji = c.emoji || "🎓"; cover.push(pc); }
   deck.push({ els: cover });
   const content = (head, txt, q) => {
     const els = [T("head", 4.5, 6, w, 12, head, 5.2), T("body", 4.5, 23, w, 67, txt, fitSize(txt, w, 0.67 * H, hindi, 3.8, 2.0))];
-    q = q || {}; if (withImg) { const pr = `${q.prompt || ctx} | ${head}: ${txt.split("\n").slice(0, 2).map((x) => strip(x).slice(0, 80)).join("; ")}`.slice(0, 600);
+    q = q || {}; if (withImg) { const pr = (q.prompt || q.query || `${ctx} ${head}`).slice(0, 600);
       const pi = P(q.query || `${title} ${head}`, pr, 64, 15, 32, 70); pi.emoji = q.emoji || firstEmoji(txt); els.push(pi); }
     deck.push({ els });
   };

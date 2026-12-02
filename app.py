@@ -211,12 +211,12 @@ def analyze():
         "Also add \"images\": an object with keys cover, key_points, advantages, disadvantages, applications, example. "
         "Each value is an object {\"query\": ..., \"prompt\": ..., \"emoji\": ...}. "
         "query = 2-4 English words for ONE concrete subject for that slide. "
-        "prompt = ONE English sentence (max 35 words) describing a clear, simple, colourful visual scene that shows THAT slide's main idea and its first two points: "
-        "name the concrete objects, setting and action. For abstract or technical topics show a friendly everyday scene (people, devices, screens, tools), never an abstract concept. "
+        "prompt = ONE English sentence (max 30 words) describing ONE simple, clean, uncluttered visual scene with ONE main subject (or at most two clearly separated subjects) and accurate anatomy: "
+        "name the concrete objects, setting and action. Avoid cluttered crowds or merged animals. For abstract or technical topics show a friendly everyday scene (people, devices, tools), never an abstract concept. "
         "Every query and prompt must LITERALLY show the subject of that slide in its own field. NEVER use metaphors, symbols or puns "
-        "(no hourglass for 'slow', no coffee for 'Java'): for technology show developers, laptops, code editors, servers, network cables; "
-        "for science show the real equipment, organ or process; for business show offices, shops, documents. "
-        "No text, letters, numbers or logos in the picture. "
+        "(no hourglass for 'slow', no coffee for 'Java'): for technology show developers, laptops, servers, network cables; "
+        "for science show the real equipment, organ or process; for business show offices, shops, folders. "
+        "NEVER include signs, banners, labels, posters, book covers, charts, screens with writing, text, letters, numbers or logos in the picture. "
         "emoji = ONE emoji that best represents that slide. "
         "Max 5 items per list. If the text does not support a section, use an empty list or empty string. "
         "Do not invent facts that are not supported by the text or common knowledge."
@@ -526,19 +526,19 @@ _img_cache = {}
 STYLES = {
     "photo": (
         "Real-life DSLR photograph, natural daylight, authentic real-world photo of: ",
-        ", realistic photography, not an illustration, not a cartoon, no text, no letters, no watermark",
+        ", realistic photography, anatomically accurate, single clear subject, completely blank with zero text, no words, no letters, no signs, no labels, no watermark",
     ),
     "2d": (
         "Flat 2D vector illustration artwork, clean cartoon drawing, crisp shapes, soft cel-shaded colors, NOT a photograph, NOT realistic: ",
-        ", flat 2D vector illustration style, no photorealism, no text, no letters, no watermark",
+        ", flat 2D vector illustration style, anatomically accurate, single clear subject, no photorealism, completely blank with zero text, no words, no letters, no signs, no labels, no typography, no watermark",
     ),
     "3d": (
         "Stylized 3D clay render artwork, smooth 3D models, soft studio lighting, NOT a real photograph: ",
-        ", 3D digital render style, no text, no letters, no watermark",
+        ", 3D digital render style, anatomically accurate, single clear subject, completely blank with zero text, no words, no letters, no signs, no labels, no watermark",
     ),
     "cinematic": (
         "Cinematic stylized 4K digital artwork, dramatic lighting, rich depth of field: ",
-        ", cinematic artwork style, no text, no letters, no watermark",
+        ", cinematic artwork style, anatomically accurate, single clear subject, completely blank with zero text, no words, no letters, no signs, no labels, no watermark",
     ),
 }
 
@@ -611,7 +611,7 @@ def _cloudflare(prompt):
         raise NoKeys("no CF_ACCOUNT_ID / CF_API_TOKEN in .env")
     req = urllib.request.Request(
         "https://api.cloudflare.com/client/v4/accounts/%s/ai/run/@cf/black-forest-labs/flux-1-schnell" % acct,
-        data=json.dumps({"prompt": prompt[:1500], "steps": 4}).encode(),
+        data=json.dumps({"prompt": prompt[:1500], "steps": 8}).encode(),
         headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -670,9 +670,10 @@ def image():
             except Exception as e:
                 why.append("pixabay: %s" % str(e).replace(pkey, "***"))
     base_desc = p or q
+    base_desc = re.sub(r"\b(sign|signboard|poster|banner|label|caption|title|text|letter|letters|word|words|typography|written)\b", "", base_desc, flags=re.I)
     if style != "photo":
         base_desc = re.sub(r"\b(photo|photograph|photorealistic|realistic|camera|dslr|real[- ]life)\b", "", base_desc, flags=re.I)
-        base_desc = re.sub(r"\s+", " ", base_desc).strip(" ,.;:") or q
+    base_desc = re.sub(r"\s+", " ", base_desc).strip(" ,.;:") or q
     pre, suf = STYLES[style]
     scene = "%s%s%s" % (pre, base_desc, suf)
     cf_ready = True
