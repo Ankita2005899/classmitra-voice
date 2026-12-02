@@ -746,7 +746,7 @@ function ensureClips() {
 function activeClip() {
   if (!window.Explain) return null;
   const sl = L.clips && L.clips[L.i];
-  if (sl && sl[L.part]) return sl[L.part];
+  if (sl && sl[L.part] && sl[L.part].scene) return sl[L.part];
   const txt = L.parts[L.part] || (window.Studio && (window.Studio.lessonData().points[L.i] || [])[L.part]?.text) || "";
   return window.Explain.inferClip(txt);
 }

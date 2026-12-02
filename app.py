@@ -349,7 +349,8 @@ def lesson():
 
 VALID_SCENES = {
     "pet_love", "pet_play", "protect_guard", "care_health", "cycle",
-    "flow", "network", "nature_grow", "chart_up", "teamwork", "warning_fix", "custom_illust",
+    "flow", "network", "nature_grow", "chart_up", "teamwork", "warning_fix",
+    "science_lab", "space_cosmos", "code_build", "learn_book", "custom_illust",
 }
 VALID_MOODS = {"love", "joy", "energy", "flow", "alert", "nature", "sparkle"}
 
@@ -371,14 +372,18 @@ def explain_clips():
         "pet_play (animals running, playing outdoors, breeds, fun), "
         "protect_guard (security, police, rescue, protection, safety, shield), "
         "care_health (food, water, medical care, hygiene, health, exercise), "
+        "science_lab (science, chemistry, physics, experiments, atoms, electricity, energy, reactions), "
+        "space_cosmos (space, planets, sun, earth, gravity, rockets, astronomy), "
+        "code_build (programming, Java, Python, coding, algorithms, software, websites), "
+        "learn_book (education, reading, history, stories, studying, books, ideas), "
         "cycle (circular cycles, repeating stages, water cycle, life cycle), "
         "flow (step-by-step cause/effect, input->process->output, how something works), "
-        "network (technology, computers, internet, communication, connections), "
+        "network (internet, cloud, servers, communication, connected devices), "
         "nature_grow (plants, trees, farming, weather, sunlight, growth in nature), "
         "chart_up (advantages, profits, progress, improvements, numbers rising), "
         "teamwork (people helping, family, society, teaching, collaboration), "
         "warning_fix (disadvantages, risks, costs, damage, mistakes, challenges), "
-        "custom_illust (any specific object/historical/abstract scene not covered above). "
+        "custom_illust (any specific real-world object or unique scene not covered above). "
         "Allowed mood values ONLY: love, joy, energy, flow, alert, nature, sparkle. "
         "nodes: 2 or 3 super-short labeled badges with 1 emoji each (max 16 chars per node) summarizing the visual flow. "
         "prompt: short clean English visual description (max 18 words) of one clear 2D scene with NO text or letters. "
@@ -398,11 +403,15 @@ def explain_clips():
 
     out = []
     for i, sl in enumerate(payload):
-        src_sl = raw_slides[i] if isinstance(raw_slides, list) and i < len(raw_slides) and isinstance(raw_slides[i], list) else []
+        entry = raw_slides[i] if isinstance(raw_slides, list) and i < len(raw_slides) else []
+        src_sl = entry.get("points", []) if isinstance(entry, dict) else (entry if isinstance(entry, list) else [])
         sl_out = []
         for j, pt in enumerate(sl["points"]):
-            item = src_sl[j] if j < len(src_sl) and isinstance(src_sl[j], dict) else {}
-            sc = item.get("scene") if item.get("scene") in VALID_SCENES else "flow"
+            item = src_sl[j] if j < len(src_sl) and isinstance(src_sl[j], dict) else None
+            if not item or item.get("scene") not in VALID_SCENES:
+                sl_out.append(None)
+                continue
+            sc = item["scene"]
             md = item.get("mood") if item.get("mood") in VALID_MOODS else "sparkle"
             lbl = str(item.get("label") or "Visual Story").strip()[:28]
             nodes = [str(n).strip()[:20] for n in (item.get("nodes") or []) if str(n).strip()][:3]
