@@ -805,6 +805,15 @@ function drawScene(open, amp, t) {
   else if (L.state === "done") cap = "Well done! You finished all the slides.";
   caption(cap, L.state === "teaching");
   if (bestMode && window.Explain) {
+    if (L.state === "teaching" && activeTarget) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 165, 64, 0.55)"; ctx.lineWidth = 2.2; ctx.setLineDash([6, 6]);
+      ctx.beginPath(); ctx.moveTo(activeTarget.x, activeTarget.y);
+      ctx.quadraticCurveTo(activeTarget.x + (918 - activeTarget.x) * 0.5, 515, 922, 508);
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#ff9130"; ctx.beginPath(); ctx.arc(922, 508, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
     window.Explain.drawBox(ctx, 914, 496, 350, 210, activeClip(), t, L.frac);
   }
   drawFigure(open, amp, t, activeTarget);

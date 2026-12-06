@@ -1,7 +1,7 @@
 (() => {
 const $ = (id) => document.getElementById(id);
 const cv = $("tvCanvas"), ctx = cv.getContext("2d");
-const textLayer = $("tvTextLayer"), interimEl = $("tvInterim"), statusEl = $("sbStatus");
+const titleEl = $("tvTitle"), cardsEl = $("tvCards"), manualEl = $("tvManualText"), interimEl = $("tvInterim"), statusEl = $("sbStatus");
 
 const COLORS = [
   ["White Chalk", "#ffffff"],
@@ -23,8 +23,105 @@ const STARTERS = {
 };
 
 let color = COLORS[0][1], brushSize = 4, erasing = false, drawing = false, lastPt = null;
-let fontSize = 28;
+let fontSize = 21, smartNotes = true, textEditMode = false, codeOpen = false, lastStarter = STARTERS.python;
 const history = [];
+
+const todayStr = () => new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+$("tvDateBadge").textContent = "📅 " + todayStr();
+
+/* ================= Multi-Page Smart Slides ================= */
+const makePage = () => ({
+  subject: $("subjectSelect").value,
+  title: "",
+  cards: [], // { kind: "point"|"def"|"formula"|"imp", label, text, color }
+  manual: "",
+  diagramSrc: "",
+  inkDataUrl: "",
+  code: $("codeEdit").value || STARTERS.python,
+  codeLang: $("codeLang").value || "python",
+});
+
+let pages = [makePage()], curIdx = 0;
+
+function saveCurrentPage() {
+  const p = pages[curIdx];
+  if (!p) return;
+  p.subject = $("subjectSelect").value;
+  p.title = titleEl.textContent.trim();
+  p.manual = manualEl.textContent;
+  p.inkDataUrl = cv.toDataURL("image/png");
+  p.code = $("codeEdit").value;
+  p.codeLang = $("codeLang").value;
+}
+
+function renderCards(p) {
+  cardsEl.innerHTML = "";
+  p.cards.forEach((c) => {
+    const d = document.createElement("div");
+    d.className = "sb-card " + (c.kind || "point");
+    if (c.kind === "point" && c.color) d.style.borderLeftColor = c.color;
+    d.style.fontSize = (c.kind === "formula" ? Math.max(17, fontSize - 1) : fontSize) + "px";
+    if (c.label) {
+      const kw = document.createElement("span");
+      kw.className = "kw";
+      kw.style.color = c.color || "#38bdf8";
+      kw.textContent = c.label + ":";
+      d.append(kw);
+    }
+    d.append(document.createTextNode(c.text));
+    cardsEl.append(d);
+  });
+}
+
+function loadPage(idx) {
+  curIdx = Math.max(0, Math.min(idx, pages.length - 1));
+  const p = pages[curIdx];
+  $("tvSubjectBadge").textContent = p.subject;
+  $("tvSlideBadge").textContent = `Slide ${curIdx + 1}`;
+  $("pageLabel").textContent = `Slide ${curIdx + 1} / ${pages.length}`;
+  titleEl.textContent = p.title || "";
+  manualEl.textContent = p.manual || "";
+  renderCards(p);
+  if (p.diagramSrc) {
+    $("tvDiagramImg").src = p.diagramSrc;
+    $("tvDiagramWrap").hidden = false;
+    $("tvBodyGrid").classList.add("has-diagram");
+  } else {
+    $("tvDiagramImg").removeAttribute("src");
+    $("tvDiagramWrap").hidden = true;
+    $("tvBodyGrid").classList.remove("has-diagram");
+  }
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (p.inkDataUrl) {
+    const im = new Image();
+    im.onload = () => ctx.drawImage(im, 0, 0);
+    im.src = p.inkDataUrl;
+  }
+  history.length = 0;
+}
+
+function goPage(idx) {
+  saveCurrentPage();
+  loadPage(idx);
+}
+
+function createNewPage(autoReason) {
+  saveCurrentPage();
+  pages.push(makePage());
+  loadPage(pages.length - 1);
+  if (autoReason) statusEl.textContent = `Board filled — automatically started Slide ${pages.length}`;
+}
+
+$("prevPageBtn").onclick = () => curIdx > 0 && goPage(curIdx - 1);
+$("nextPageBtn").onclick = () => curIdx < pages.length - 1 && goPage(curIdx + 1);
+$("newPageBtn").onclick = () => createNewPage(false);
+
+function ensureSpaceOrNewPage() {
+  const box = $("tvContent");
+  if (box.scrollHeight > box.clientHeight - 10 && (pages[curIdx].cards.length > 0 || pages[curIdx].title)) {
+    createNewPage(true);
+  }
+}
 
 /* ================= Colorful Pencils & Drawing ================= */
 const pencilBox = $("pencils");
@@ -36,6 +133,7 @@ COLORS.forEach(([name, hex], idx) => {
   b.title = name;
   b.onclick = () => {
     color = hex; erasing = false; $("eraserBtn").classList.remove("active");
+    if (textEditMode) $("editTxtBtn").click();
     pencilBox.querySelectorAll(".swatch").forEach((s) => s.classList.remove("active"));
     b.classList.add("active");
     statusEl.textContent = `Pencil: ${name}`;
@@ -61,35 +159,24 @@ function pushHistory() {
   if (history.length >= 25) history.shift();
   history.push(ctx.getImageData(0, 0, cv.width, cv.height));
 }
-
-$("undoBtn").onclick = () => {
-  if (!history.length) return;
-  ctx.putImageData(history.pop(), 0, 0);
-};
-$("clearDrawBtn").onclick = () => {
-  pushHistory();
-  ctx.clearRect(0, 0, cv.width, cv.height);
-  statusEl.textContent = "Cleared board drawings";
-};
+$("undoBtn").onclick = () => { if (history.length) ctx.putImageData(history.pop(), 0, 0); };
+$("clearDrawBtn").onclick = () => { pushHistory(); ctx.clearRect(0, 0, cv.width, cv.height); saveCurrentPage(); };
 
 function pt(ev) {
   const r = cv.getBoundingClientRect();
   return { x: ((ev.clientX - r.left) * cv.width) / r.width, y: ((ev.clientY - r.top) * cv.height) / r.height };
 }
-
 cv.addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
   try { cv.setPointerCapture(ev.pointerId); } catch (_) {}
   pushHistory();
-  drawing = true;
-  lastPt = pt(ev);
+  drawing = true; lastPt = pt(ev);
   ctx.save();
   ctx.globalCompositeOperation = erasing ? "destination-out" : "source-over";
   ctx.fillStyle = color;
   ctx.beginPath(); ctx.arc(lastPt.x, lastPt.y, (erasing ? brushSize * 2.4 : brushSize) / 2, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 });
-
 cv.addEventListener("pointermove", (ev) => {
   if (!drawing || !lastPt) return;
   const p = pt(ev);
@@ -102,28 +189,104 @@ cv.addEventListener("pointermove", (ev) => {
   ctx.restore();
   lastPt = p;
 });
-
-const stopDraw = () => { drawing = false; lastPt = null; };
+const stopDraw = () => { if (drawing) { drawing = false; lastPt = null; saveCurrentPage(); } };
 cv.addEventListener("pointerup", stopDraw);
 cv.addEventListener("pointercancel", stopDraw);
 
-/* ================= Text Size & Board Text ================= */
-$("txtUp").onclick = () => { fontSize = Math.min(54, fontSize + 4); textLayer.style.fontSize = fontSize + "px"; };
-$("txtDown").onclick = () => { fontSize = Math.max(16, fontSize - 4); textLayer.style.fontSize = fontSize + "px"; };
-$("clearTxtBtn").onclick = () => { textLayer.textContent = ""; interimEl.hidden = true; };
-let textEditMode = false;
+/* ================= Subject Mode + Toolbar Text Controls ================= */
+$("subjectSelect").onchange = () => {
+  const subj = $("subjectSelect").value;
+  pages[curIdx].subject = subj;
+  $("tvSubjectBadge").textContent = subj;
+  const codingMap = { Python: "python", Java: "java", "C++": "cpp", "DSA / Programming": "cpp" };
+  const isCoding = subj in codingMap || subj === "C";
+  $("codeBtn").classList.toggle("coding-ready", isCoding);
+  if (codingMap[subj]) {
+    $("codeLang").value = codingMap[subj];
+    $("codeLang").onchange();
+    if (!codeOpen) $("codeBtn").click();
+  }
+  statusEl.textContent = `Subject set to ${subj}`;
+};
+
+$("smartToggleBtn").onclick = () => {
+  smartNotes = !smartNotes;
+  $("smartToggleBtn").classList.toggle("active", smartNotes);
+  $("smartToggleBtn").textContent = smartNotes ? "✨ Smart Notes: ON" : "✨ Smart Notes: OFF";
+};
+
+$("txtUp").onclick = () => { fontSize = Math.min(34, fontSize + 2); manualEl.style.fontSize = (fontSize + 2) + "px"; renderCards(pages[curIdx]); };
+$("txtDown").onclick = () => { fontSize = Math.max(15, fontSize - 2); manualEl.style.fontSize = (fontSize + 2) + "px"; renderCards(pages[curIdx]); };
+$("clearTxtBtn").onclick = () => {
+  const p = pages[curIdx];
+  p.title = ""; p.cards = []; p.manual = ""; p.diagramSrc = "";
+  loadPage(curIdx);
+};
 $("editTxtBtn").onclick = () => {
   textEditMode = !textEditMode;
   $("editTxtBtn").classList.toggle("active", textEditMode);
   cv.style.pointerEvents = textEditMode ? "none" : "auto";
-  if (textEditMode) textLayer.focus();
-  statusEl.textContent = textEditMode ? "Text edit mode — type/edit text on screen" : "Pencil draw mode";
+  if (textEditMode) manualEl.focus();
+  statusEl.textContent = textEditMode ? "Text edit mode — click any title or note to type" : "Pencil draw mode";
 };
 
-/* ================= Live Mic -> Text Directly on Smart TV Screen ================= */
+/* ================= Live Mic -> Smart AI Colorful Notes + Auto Diagrams ================= */
+async function applySmartSpeech(speech) {
+  const subject = $("subjectSelect").value;
+  if (!smartNotes) {
+    const cur = manualEl.textContent.trim();
+    manualEl.textContent = (cur ? cur + " " : "") + speech;
+    saveCurrentPage();
+    return;
+  }
+  statusEl.textContent = `Organizing "${speech.slice(0, 40)}…" for ${subject}…`;
+  try {
+    const r = await fetch("/smart_format", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ speech, subject }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Format failed");
+    if (d.title) {
+      if (pages[curIdx].title && pages[curIdx].cards.length >= 2) createNewPage(true);
+      pages[curIdx].title = d.title;
+      titleEl.textContent = d.title;
+    }
+    const toAdd = [];
+    (d.points || []).forEach((pt) => toAdd.push({ kind: "point", label: pt.label, text: pt.text, color: pt.color || "#38bdf8" }));
+    if (d.definition) toAdd.push({ kind: "def", label: "Definition", text: d.definition, color: "#43d97b" });
+    if (d.formula) toAdd.push({ kind: "formula", label: "Formula", text: d.formula, color: "#f472b6" });
+    if (d.important) toAdd.push({ kind: "imp", label: "Key Fact", text: d.important, color: "#ff7a1a" });
+
+    for (const item of toAdd) {
+      pages[curIdx].cards.push(item);
+      renderCards(pages[curIdx]);
+      ensureSpaceOrNewPage();
+    }
+    renderCards(pages[curIdx]);
+    if (d.diagram_prompt) {
+      fetch(`/image?style=2d&n=${curIdx}&q=${encodeURIComponent(d.diagram_prompt.slice(0, 70))}&p=${encodeURIComponent(d.diagram_prompt)}`)
+        .then((res) => res.json())
+        .then((img) => {
+          if (!img.url) return;
+          pages[curIdx].diagramSrc = img.url;
+          $("tvDiagramImg").src = img.url;
+          $("tvDiagramWrap").hidden = false;
+          $("tvBodyGrid").classList.add("has-diagram");
+        })
+        .catch(() => {});
+    }
+    statusEl.textContent = "Listening… smart notes updated on board";
+  } catch (e) {
+    const cur = manualEl.textContent.trim();
+    manualEl.textContent = (cur ? cur + " " : "") + speech;
+    saveCurrentPage();
+  }
+}
+
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false;
-
 function stopMic() {
   listening = false;
   if (rec) { try { rec.onend = null; rec.stop(); } catch (_) {} rec = null; }
@@ -132,11 +295,9 @@ function stopMic() {
   interimEl.hidden = true;
   statusEl.textContent = "Mic stopped";
 }
-
 function startMic() {
   if (!SpeechRec) {
-    statusEl.textContent = "Speech recognition requires Chrome or Edge. You can still type directly on the screen!";
-    textLayer.focus();
+    statusEl.textContent = "Speech recognition requires Chrome or Edge. Click ⌨️ Type to write directly.";
     return;
   }
   rec = new SpeechRec();
@@ -146,78 +307,67 @@ function startMic() {
   listening = true;
   $("micBtn").classList.add("listening");
   $("tvLed").classList.add("rec");
-  statusEl.textContent = "Listening… speak clearly and watch your words appear on the Smart TV";
+  statusEl.textContent = "Listening… speak naturally and watch clean notes appear";
 
   rec.onresult = (ev) => {
     let interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
-      const tr = ev.results[i][0].transcript;
-      if (ev.results[i].isFinal) {
-        const cur = textLayer.textContent.trim();
-        textLayer.textContent = (cur ? cur + " " : "") + tr.trim();
-      } else {
-        interim += tr;
-      }
+      const tr = ev.results[i][0].transcript.trim();
+      if (ev.results[i].isFinal && tr) applySmartSpeech(tr);
+      else interim += tr + " ";
     }
-    if (interim.trim()) {
-      interimEl.textContent = "🎤 " + interim.trim();
-      interimEl.hidden = false;
-    } else {
-      interimEl.hidden = true;
-    }
+    if (interim.trim()) { interimEl.textContent = "🎤 " + interim.trim(); interimEl.hidden = false; }
+    else interimEl.hidden = true;
   };
   rec.onerror = (ev) => {
-    if (ev.error === "not-allowed") {
-      statusEl.textContent = "Microphone permission blocked — allow mic access in your browser.";
-      stopMic();
-    } else {
-      statusEl.textContent = "Mic notice: " + ev.error;
-    }
+    if (ev.error === "not-allowed") { statusEl.textContent = "Microphone permission blocked."; stopMic(); }
+    else statusEl.textContent = "Mic notice: " + ev.error;
   };
-  rec.onend = () => {
-    if (listening) {
-      try { rec.start(); } catch (_) { stopMic(); }
-    }
-  };
+  rec.onend = () => { if (listening) { try { rec.start(); } catch (_) { stopMic(); } } };
   try { rec.start(); } catch (_) { stopMic(); }
 }
-
 $("micBtn").onclick = () => (listening ? stopMic() : startMic());
 $("micLang").onchange = () => { if (listening) { stopMic(); startMic(); } };
 
-/* ================= Save Smart TV Board PNG ================= */
-$("saveBtn").onclick = () => {
-  const out = document.createElement("canvas");
-  out.width = cv.width; out.height = cv.height;
-  const ox = out.getContext("2d");
-  const bg = ox.createLinearGradient(0, 0, out.width, out.height);
-  bg.addColorStop(0, "#162b4d"); bg.addColorStop(1, "#07101f");
-  ox.fillStyle = bg; ox.fillRect(0, 0, out.width, out.height);
-  const txt = textLayer.textContent.trim();
-  if (txt) {
-    ox.fillStyle = "#f6f9ff"; ox.font = `500 ${fontSize * 1.4}px "Segoe UI", sans-serif`; ox.textBaseline = "top";
-    const maxW = out.width - 80;
-    let y = 40;
-    for (const para of txt.split("\n")) {
-      let line = "";
-      for (const word of para.split(" ")) {
-        const t = line ? line + " " + word : word;
-        if (ox.measureText(t).width > maxW && line) { ox.fillText(line, 40, y); y += fontSize * 2; line = word; }
-        else line = t;
-      }
-      ox.fillText(line, 40, y); y += fontSize * 2;
+/* ================= Download All Smart TV Slides (ZIP) ================= */
+$("dlSlidesBtn").onclick = async () => {
+  saveCurrentPage();
+  const btn = $("dlSlidesBtn"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Preparing ZIP…";
+  const prevIdx = curIdx;
+  try {
+    const zip = new JSZip(), folder = zip.folder("classmitra-smartboard");
+    const board = $("tvBoardWrap");
+    interimEl.hidden = true;
+    for (let i = 0; i < pages.length; i++) {
+      loadPage(i);
+      await new Promise((r) => setTimeout(r, 80));
+      const canvas = await html2canvas(board, { scale: 1.5, useCORS: true, backgroundColor: "#0b1629" });
+      folder.file(`smart-slide-${i + 1}.png`, await new Promise((r) => canvas.toBlob(r, "image/png")));
     }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+    a.download = "classmitra-smartboard-slides.zip";
+    a.click();
+    statusEl.textContent = `Downloaded ${pages.length} slide(s)!`;
+  } catch (e) {
+    statusEl.textContent = "Slide download failed: " + e.message;
+  } finally {
+    loadPage(prevIdx);
+    btn.disabled = false; btn.textContent = old;
   }
-  ox.drawImage(cv, 0, 0);
-  const a = document.createElement("a");
-  a.href = out.toDataURL("image/png");
-  a.download = "classmitra-smartboard.png";
-  a.click();
 };
 
-/* ================= Code Editor + Pencil-to-Code + C++/Java/Python/JS Runner ================= */
-let codeOpen = false, lastStarter = STARTERS.python;
+/* ================= Code Editor + Line Numbers + Pencil OCR + Runner ================= */
+function syncLineNumbers() {
+  const n = Math.max(1, $("codeEdit").value.split("\n").length);
+  $("codeLines").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+  $("codeLines").scrollTop = $("codeEdit").scrollTop;
+}
 $("codeEdit").value = STARTERS.python;
+syncLineNumbers();
+$("codeEdit").addEventListener("input", syncLineNumbers);
+$("codeEdit").addEventListener("scroll", () => { $("codeLines").scrollTop = $("codeEdit").scrollTop; });
 
 $("codeBtn").onclick = () => {
   codeOpen = !codeOpen;
@@ -225,7 +375,7 @@ $("codeBtn").onclick = () => {
   $("tvFrame").classList.toggle("with-code", codeOpen);
   $("codeBtn").classList.toggle("active", codeOpen);
   statusEl.textContent = codeOpen
-    ? "Code Editor open — type code OR write with the colorful pencil on the left and click Pencil → Code"
+    ? "Code Editor open — type code OR write with the colorful pencil and click Pencil → Code"
     : "Smart Board mode";
 };
 
@@ -233,6 +383,7 @@ $("codeLang").onchange = () => {
   const lang = $("codeLang").value;
   if (!$("codeEdit").value.trim() || $("codeEdit").value === lastStarter) {
     $("codeEdit").value = STARTERS[lang] || "";
+    syncLineNumbers();
   }
   lastStarter = STARTERS[lang] || "";
 };
@@ -243,11 +394,11 @@ $("codeEdit").addEventListener("keydown", (ev) => {
     const s = $("codeEdit").selectionStart, e = $("codeEdit").selectionEnd, v = $("codeEdit").value;
     $("codeEdit").value = v.slice(0, s) + "    " + v.slice(e);
     $("codeEdit").selectionStart = $("codeEdit").selectionEnd = s + 4;
+    syncLineNumbers();
   }
 });
 
 function boardImageForOcr() {
-  // Composite dark navy background under pencil strokes so OCR sees high-contrast handwriting
   const tmp = document.createElement("canvas");
   tmp.width = cv.width; tmp.height = cv.height;
   const tx = tmp.getContext("2d");
@@ -259,7 +410,7 @@ function boardImageForOcr() {
 async function readPencilCode() {
   const lang = $("codeLang").value;
   $("ocrBtn").disabled = $("ocrRunBtn").disabled = true;
-  statusEl.textContent = `Reading your handwritten ${lang.toUpperCase()} code from the Smart TV board…`;
+  statusEl.textContent = `Reading your handwritten ${lang.toUpperCase()} code…`;
   try {
     const r = await fetch("/ocr_code", {
       method: "POST",
@@ -270,6 +421,7 @@ async function readPencilCode() {
     if (!r.ok) throw new Error(d.error || "Could not read handwritten code");
     if (!d.code) throw new Error("No handwritten code detected on the board.");
     $("codeEdit").value = d.code;
+    syncLineNumbers();
     statusEl.textContent = "Converted pencil writing into code!";
     return true;
   } catch (e) {
@@ -315,4 +467,55 @@ async function runEditorCode() {
 $("ocrBtn").onclick = () => readPencilCode();
 $("ocrRunBtn").onclick = async () => { if (await readPencilCode()) await runEditorCode(); };
 $("runBtn").onclick = () => runEditorCode();
+
+/* ================= Voice Explainer for Board Text + Code (Range, Tone, Depth) ================= */
+$("exScope").onchange = () => {
+  $("rangeControls").hidden = $("exScope").value !== "range";
+};
+
+$("exMicBtn").onclick = async () => {
+  saveCurrentPage();
+  const p = pages[curIdx];
+  const textItems = [];
+  if (p.title) textItems.push("Topic: " + p.title);
+  p.cards.forEach((c) => textItems.push((c.label ? c.label + ": " : "") + c.text));
+  if (p.manual && p.manual.trim()) textItems.push(p.manual.trim());
+
+  const btn = $("exMicBtn");
+  btn.disabled = true; btn.textContent = "🎙️ Preparing…";
+  $("exScript").hidden = true;
+  try {
+    const r = await fetch("/explain_board", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subject: p.subject,
+        language: $("exLang").value,
+        tone: $("exTone").value,
+        depth: $("exDepth").value,
+        range_mode: $("exScope").value,
+        from_idx: +$("rangeFrom").value || 1,
+        to_idx: +$("rangeTo").value || 999,
+        text_items: textItems,
+        code: $("codeEdit").value,
+        code_lang: $("codeLang").value,
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Explanation failed");
+    $("exScript").textContent = d.script;
+    $("exScript").hidden = false;
+    $("exAudio").src = d.audio_url;
+    $("exAudio").hidden = false;
+    await $("exAudio").play();
+    statusEl.textContent = "Explaining current slide aloud!";
+  } catch (e) {
+    $("exScript").textContent = e.message;
+    $("exScript").hidden = false;
+  } finally {
+    btn.disabled = false; btn.textContent = "🎙️ Explain Now";
+  }
+};
+
+loadPage(0);
 })();

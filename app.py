@@ -209,6 +209,7 @@ def analyze():
         '"applications" (list), "example" (string). '
         "Every list item: max 14 words, starting with one fitting emoji. "
         "Also add \"images\": an object with keys cover, key_points, advantages, disadvantages, applications, example. "
+        "CRITICAL: Every slide key MUST have its OWN DIFFERENT, UNIQUE query and prompt matching THAT specific section's content (never reuse the same image prompt across slides!). "
         "Each value is an object {\"query\": ..., \"prompt\": ..., \"emoji\": ...}. "
         "query = 2-4 English words for ONE concrete subject for that slide. "
         "prompt = ONE English sentence (max 30 words) describing ONE simple, clean, uncluttered visual scene with ONE main subject (or at most two clearly separated subjects) and accurate anatomy: "
@@ -225,7 +226,7 @@ def analyze():
         resp = gemini_call(
             model=MODEL, contents=text,
             config=types.GenerateContentConfig(
-                system_instruction=system, max_output_tokens=1500,
+                system_instruction=system, max_output_tokens=4096,
                 response_mime_type="application/json"),
         )
         raw = (resp.text or "").strip().removeprefix("```json").removesuffix("```").strip()
@@ -242,14 +243,39 @@ def analyze():
         v = d.get(k) or []
         return [str(x).strip() for x in v if str(x).strip()][:5] if isinstance(v, list) else []
 
+    title_v = str(d.get("title") or "").strip()
+    ctx_v = str(d.get("context") or "").strip()[:60]
+    imp_v = str(d.get("important_line") or "").strip()
+    secs = {
+        "cover": imp_v or title_v,
+        "key_points": "; ".join(lst("key_points")[:2]),
+        "advantages": "; ".join(lst("advantages")[:2]),
+        "disadvantages": "; ".join(lst("disadvantages")[:2]),
+        "applications": "; ".join(lst("applications")[:2]),
+        "example": str(d.get("example") or "").strip(),
+    }
+    raw_imgs = d.get("images") or {}
+    imgs_out, seen_p = {}, set()
+    for k in IMG_KEYS:
+        item = _img_item(raw_imgs.get(k))
+        sec_txt = re.sub(r"[^\w\s,.-]", "", secs.get(k) or "").strip()
+        if not item["prompt"] or item["prompt"] in seen_p:
+            item["prompt"] = (f"{ctx_v} {k.replace('_', ' ')}: {sec_txt[:180]}" if sec_txt else f"{ctx_v} {k.replace('_', ' ')}").strip()
+        if not item["query"] or item["query"] in seen_p:
+            words = [w for w in re.split(r"\s+", sec_txt) if len(w) > 2][:4]
+            item["query"] = (" ".join(words) or f"{title_v} {k.replace('_', ' ')}").strip()[:60]
+        seen_p.add(item["prompt"])
+        seen_p.add(item["query"])
+        imgs_out[k] = item
+
     return jsonify(
-        title=str(d.get("title") or "").strip(),
-        context=str(d.get("context") or "").strip()[:60],
-        important_line=str(d.get("important_line") or "").strip(),
+        title=title_v,
+        context=ctx_v,
+        important_line=imp_v,
         key_points=lst("key_points"), advantages=lst("advantages"),
         disadvantages=lst("disadvantages"), applications=lst("applications"),
-        example=str(d.get("example") or "").strip(),
-        images={k: _img_item((d.get("images") or {}).get(k)) for k in IMG_KEYS},
+        example=secs["example"],
+        images=imgs_out,
     )
 
 
@@ -366,28 +392,29 @@ def explain_clips():
     payload = {"topic": topic, "slides": [{"slide": i + 1, "points": [str(p)[:240] for p in (sl or [])[:10]]} for i, sl in enumerate(slides[:20])]}
     system = (
         "You are a visual animation director for a classroom explainer video. "
-        "For EVERY point in each slide, choose the best visual animation storyboard to express the feeling, action, or concept in a corner mini-animation. "
-        'Return ONLY JSON: {"slides":[[{"scene":"...","label":"2-4 words","mood":"...","nodes":["emoji + 1-2 words",...],"prompt":"one short visual 2D scene"}]]}. '
+        "For EVERY spoken sentence in each slide, choose the MOST EXACT visual representation so the corner animation directly illustrates THAT sentence's exact meaning. "
+        'Return ONLY JSON: {"slides":[[{"scene":"...","label":"2-4 words","mood":"...","nodes":["emoji + 1-3 words",...],"prompt":"specific visual 2D scene"}]]}. '
+        "IMPORTANT RULE: Only pick a specialized procedural scene when it LITERALLY matches that exact sentence! For any specific topic, object, breed, concept, formula, tool, or example not literally listed below, ALWAYS choose custom_illust and write a clear, exact visual prompt for that sentence! "
         "Allowed scene values ONLY: "
-        "pet_love (affection, petting a dog/pet, loyalty, companionship, love between human and animal), "
-        "pet_play (animals running, playing outdoors, breeds, fun), "
-        "protect_guard (security, police, rescue, protection, safety, shield), "
-        "care_health (food, water, medical care, hygiene, health, exercise), "
-        "science_lab (science, chemistry, physics, experiments, atoms, electricity, energy, reactions), "
-        "space_cosmos (space, planets, sun, earth, gravity, rockets, astronomy), "
-        "code_build (programming, Java, Python, coding, algorithms, software, websites), "
-        "learn_book (education, reading, history, stories, studying, books, ideas), "
-        "cycle (circular cycles, repeating stages, water cycle, life cycle), "
-        "flow (step-by-step cause/effect, input->process->output, how something works), "
-        "network (internet, cloud, servers, communication, connected devices), "
-        "nature_grow (plants, trees, farming, weather, sunlight, growth in nature), "
-        "chart_up (advantages, profits, progress, improvements, numbers rising), "
-        "teamwork (people helping, family, society, teaching, collaboration), "
-        "warning_fix (disadvantages, risks, costs, damage, mistakes, challenges), "
-        "custom_illust (any specific real-world object or unique scene not covered above). "
+        "pet_love (ONLY when specifically about affection, petting, loyalty, or companionship between human and a dog/pet), "
+        "pet_play (ONLY when specifically about dogs/pets playing, running, or jumping outdoors with a ball/toy), "
+        "protect_guard (ONLY when specifically about security, police tracking, rescue, or guarding a home), "
+        "care_health (ONLY when specifically about medical care, food/water, exercise, or wellness), "
+        "science_lab (ONLY when specifically about chemistry flasks, atoms, lab experiments, or electricity), "
+        "space_cosmos (ONLY when specifically about planets, stars, rockets, or space orbits), "
+        "code_build (ONLY when specifically about writing code, compiling software, or programming), "
+        "learn_book (ONLY when specifically about books, studying, or classroom reading), "
+        "cycle (ONLY when specifically describing a circular repeating cycle of 3 stages), "
+        "flow (ONLY when describing a 3-step input->process->output mechanism), "
+        "network (ONLY when specifically about internet, servers, or connected devices), "
+        "nature_grow (ONLY when specifically about plants, rain, sunlight, or farming growth), "
+        "chart_up (ONLY when specifically about statistics, rising profits, or numeric growth), "
+        "teamwork (ONLY when specifically about humans collaborating or helping each other), "
+        "warning_fix (ONLY when specifically about a disadvantage, cost, damage, or risk), "
+        "custom_illust (for EVERYTHING ELSE: specific dog breeds, anatomy, specific objects, real-world examples, math, history, etc.). "
         "Allowed mood values ONLY: love, joy, energy, flow, alert, nature, sparkle. "
-        "nodes: 2 or 3 super-short labeled badges with 1 emoji each (max 16 chars per node) summarizing the visual flow. "
-        "prompt: short clean English visual description (max 18 words) of one clear 2D scene with NO text or letters. "
+        "nodes: 2 or 3 super-short exact key phrases from THAT sentence with 1 emoji each (max 18 chars per node). "
+        "prompt: specific English 2D illustration scene (max 22 words) literally depicting THAT exact sentence, with NO text or letters. "
         "Match the array length of slides and points strictly."
     )
     try:
@@ -809,6 +836,139 @@ def image():
 @app.route("/smartboard")
 def smartboard():
     return render_template("smartboard.html")
+
+
+@app.route("/smart_format", methods=["POST"])
+def smart_format():
+    """Turn raw teacher speech into clean, colorful, subject-aware Smart TV notes, formulas, and diagrams."""
+    data = request.get_json(silent=True) or {}
+    speech = str(data.get("speech") or "").strip()[:2000]
+    subject = str(data.get("subject") or "General").strip()[:60]
+    if not speech:
+        return jsonify(error="No speech text received."), 400
+    system = (
+        f"You are an intelligent Smart TV classroom board assistant. Current selected subject: {subject}. "
+        "The teacher just spoke aloud while teaching. Clean out ALL conversational filler words "
+        "(such as 'okay let's see', 'now we can start', 'which is related to', 'and all', 'basically', 'you know', 'so yeah'). "
+        "Extract ONLY the meaningful educational content and organize it cleanly for a colorful Smart Board slide. "
+        "Return ONLY JSON with keys: "
+        '"title" (string: bold topic heading ONLY if the speaker introduced a topic/concept, else ""), '
+        '"points" (list of {"label": "1-2 word keyword", "text": "clean concise point", "color": "#38bdf8|#ffd54a|#43d97b|#ff9e55|#f472b6"}), '
+        '"definition" (string: crisp 1-line meaning/definition of any key technical/subject term mentioned, especially for Mathematics, History, Science, or DSA; else ""), '
+        '"formula" (string: mathematical/scientific formula or syntax pattern if applicable using clean readable Unicode symbols like ∂f/∂x, ∫, ∑, √, x², → — NEVER raw LaTeX backslashes or $ signs; else ""), '
+        '"important" (string: 1 key fact, year, complexity, or exam highlight if relevant for History/Science/DSA, else ""), '
+        '"diagram_prompt" (string: short 2D visual diagram/illustration description WITHOUT text if a visual diagram helps explain a Math/History/Science/DSA concept like partial derivative, fort/revolution, array, etc., else ""). '
+        "Keep every point short, scannable, and crystal clear. Never repeat filler phrases."
+    )
+    try:
+        resp = gemini_call(
+            contents=json.dumps({"subject": subject, "speech": speech}),
+            config=types.GenerateContentConfig(system_instruction=system, max_output_tokens=2048, response_mime_type="application/json"),
+        )
+        d = json.loads((resp.text or "").strip().removeprefix("```json").removesuffix("```").strip())
+        pts = []
+        for p in (d.get("points") or []):
+            if isinstance(p, dict) and str(p.get("text") or "").strip():
+                pts.append({
+                    "label": str(p.get("label") or "").strip()[:24],
+                    "text": str(p.get("text") or "").strip()[:220],
+                    "color": str(p.get("color") or "#38bdf8")[:16],
+                })
+        return jsonify(
+            title=str(d.get("title") or "").strip()[:90],
+            points=pts[:5],
+            definition=str(d.get("definition") or "").strip()[:240],
+            formula=str(d.get("formula") or "").strip()[:180],
+            important=str(d.get("important") or "").strip()[:220],
+            diagram_prompt=str(d.get("diagram_prompt") or "").strip()[:200],
+        )
+    except Exception as e:
+        app.logger.warning("smart_format fallback: %s", e)
+        cleaned = re.sub(r"\b(okay|ok|let's see|lets see|now we can start|today's topic|which is related to|and all|basically|you know|so yeah)\b", "", speech, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.")
+        return jsonify(title="", points=[{"label": subject, "text": cleaned or speech, "color": "#38bdf8"}],
+                       definition="", formula="", important="", diagram_prompt="")
+
+
+@app.route("/explain_board", methods=["POST"])
+def explain_board():
+    """Explain the current Smart TV board (text first, then code, or a selected range) in chosen language, tone, and depth + TTS."""
+    data = request.get_json(silent=True) or {}
+    subject = str(data.get("subject") or "General").strip()[:60]
+    lang = data.get("language", "english")
+    tone = data.get("tone", "friend")
+    depth = data.get("depth", "medium")
+    range_mode = data.get("range_mode", "all")
+    from_idx = int(data.get("from_idx") or 1)
+    to_idx = int(data.get("to_idx") or 999)
+    text_items = [str(x).strip() for x in (data.get("text_items") or []) if str(x).strip()]
+    code = str(data.get("code") or "")
+    code_lang = str(data.get("code_lang") or "python")
+
+    if not text_items and not code.strip():
+        return jsonify(error="The current slide has no text or code to explain yet."), 400
+    if lang not in LANGS:
+        lang = "english"
+
+    tone_desc = {
+        "friend": "a warm, encouraging close friend talking casually and clearly, using everyday examples",
+        "teacher": "a friendly, patient classroom teacher explaining clearly step by step",
+        "simple": "a super simple beginner mentor who avoids jargon and explains as if to a complete beginner",
+    }.get(tone, "a friendly, helpful guide")
+
+    depth_desc = {
+        "short": "Keep it brief and crisp (around 60-90 words): quick big-picture summary only.",
+        "medium": "Give a clear step-by-step walkthrough (around 120-180 words) covering each key idea and line.",
+        "deep": "Give a thorough, deep step-by-step explanation (around 220-320 words) explaining every single detail, why it works, and how data flows.",
+    }.get(depth, "Give a clear step-by-step explanation.")
+
+    code_lines = code.splitlines()
+    selected_text = text_items
+    selected_code = code
+    if range_mode == "text":
+        selected_code = ""
+    elif range_mode == "code":
+        selected_text = []
+    elif range_mode == "range":
+        s_i = max(1, from_idx)
+        e_i = max(s_i, to_idx)
+        if code.strip():
+            sliced = code_lines[s_i - 1:e_i]
+            selected_code = "\n".join(f"Line {s_i + k}: {ln}" for k, ln in enumerate(sliced))
+            selected_text = []
+        else:
+            selected_text = text_items[s_i - 1:e_i]
+
+    system = (
+        f"You are {tone_desc}. Subject: {subject}. Speak in {LANGS[lang]}. "
+        f"{depth_desc} "
+        "If BOTH board text and code are provided, ALWAYS start by explaining the board text cleanly first, and THEN walk through the code step by step. "
+        "Output plain spoken text ONLY: no markdown symbols (* # `), no bullet symbols, no emojis."
+    )
+    user_payload = json.dumps({
+        "board_text": selected_text,
+        "code_language": code_lang if selected_code.strip() else "",
+        "code": selected_code[:6000],
+    }, ensure_ascii=False)
+
+    try:
+        resp = gemini_call(
+            contents=user_payload,
+            config=types.GenerateContentConfig(system_instruction=system, max_output_tokens=2048),
+        )
+        script = clean_for_tts(resp.text or "")
+        if not script:
+            return jsonify(error="Could not generate explanation."), 500
+        voice = pick_voice("teacher", lang, "female")
+        cleanup_old_audio()
+        name = f"{uuid.uuid4().hex}.mp3"
+        make_audio_retry(script, voice, os.path.join(AUDIO_DIR, name), lang)
+        return jsonify(script=script, audio_url=f"/static/audio/{name}")
+    except errors.APIError as e:
+        return api_error_response(e)
+    except Exception as e:
+        app.logger.exception(e)
+        return jsonify(error="Explanation failed: %s" % str(e)[:160]), 500
 
 
 @app.route("/ocr_code", methods=["POST"])

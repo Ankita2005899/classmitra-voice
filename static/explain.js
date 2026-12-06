@@ -491,6 +491,7 @@ function sceneCustomIllust(c, x, y, w, h, ct, clip) {
     drawParticles(c, x, y, w, h, clip.mood, ct);
     drawNodesBar(c, x, y, w, h, clip.nodes, ct);
   } else {
+    // While the 2D custom visual finishes loading, show an informative topic flow with live pulse
     sceneFlowOrCycle(c, x, y, w, h, ct, false, clip);
   }
 }
