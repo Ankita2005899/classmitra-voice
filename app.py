@@ -392,29 +392,17 @@ def explain_clips():
     payload = {"topic": topic, "slides": [{"slide": i + 1, "points": [str(p)[:240] for p in (sl or [])[:10]]} for i, sl in enumerate(slides[:20])]}
     system = (
         "You are a visual animation director for a classroom explainer video. "
-        "For EVERY spoken sentence in each slide, choose the MOST EXACT visual representation so the corner animation directly illustrates THAT sentence's exact meaning. "
-        'Return ONLY JSON: {"slides":[[{"scene":"...","label":"2-4 words","mood":"...","nodes":["emoji + 1-3 words",...],"prompt":"specific visual 2D scene"}]]}. '
-        "IMPORTANT RULE: Only pick a specialized procedural scene when it LITERALLY matches that exact sentence! For any specific topic, object, breed, concept, formula, tool, or example not literally listed below, ALWAYS choose custom_illust and write a clear, exact visual prompt for that sentence! "
-        "Allowed scene values ONLY: "
-        "pet_love (ONLY when specifically about affection, petting, loyalty, or companionship between human and a dog/pet), "
-        "pet_play (ONLY when specifically about dogs/pets playing, running, or jumping outdoors with a ball/toy), "
-        "protect_guard (ONLY when specifically about security, police tracking, rescue, or guarding a home), "
-        "care_health (ONLY when specifically about medical care, food/water, exercise, or wellness), "
-        "science_lab (ONLY when specifically about chemistry flasks, atoms, lab experiments, or electricity), "
-        "space_cosmos (ONLY when specifically about planets, stars, rockets, or space orbits), "
-        "code_build (ONLY when specifically about writing code, compiling software, or programming), "
-        "learn_book (ONLY when specifically about books, studying, or classroom reading), "
-        "cycle (ONLY when specifically describing a circular repeating cycle of 3 stages), "
-        "flow (ONLY when describing a 3-step input->process->output mechanism), "
-        "network (ONLY when specifically about internet, servers, or connected devices), "
-        "nature_grow (ONLY when specifically about plants, rain, sunlight, or farming growth), "
-        "chart_up (ONLY when specifically about statistics, rising profits, or numeric growth), "
-        "teamwork (ONLY when specifically about humans collaborating or helping each other), "
-        "warning_fix (ONLY when specifically about a disadvantage, cost, damage, or risk), "
-        "custom_illust (for EVERYTHING ELSE: specific dog breeds, anatomy, specific objects, real-world examples, math, history, etc.). "
+        "For EVERY spoken sentence in each slide, produce an EXACT visual storyboard directly illustrating THAT sentence's exact words and meaning. "
+        'Return ONLY JSON: {"slides":[[{"scene":"...","label":"2-4 exact words","mood":"...","nodes":["emoji + exact word",...],"prompt":"exact 2D scene"}]]}. '
+        "IMPORTANT RULE: Default to 'custom_illust' for almost ALL sentences so each spoken sentence gets an exact, high-quality custom 2D illustration generated specifically for THAT sentence's real meaning! "
+        "Only use a diagram scene when the sentence LITERALLY describes that abstract diagram: "
+        "cycle (3-stage repeating loop), flow (3-step input->process->output), network (connected nodes/servers), chart_up (rising bar chart/stats), "
+        "science_lab (chemistry flask & atom), space_cosmos (planets & rocket), code_build (code editor & gear). "
+        "For everything else (animals, people, instincts, history, geography, everyday life, examples, benefits, risks, objects), ALWAYS choose 'custom_illust'. "
         "Allowed mood values ONLY: love, joy, energy, flow, alert, nature, sparkle. "
-        "nodes: 2 or 3 super-short exact key phrases from THAT sentence with 1 emoji each (max 18 chars per node). "
-        "prompt: specific English 2D illustration scene (max 22 words) literally depicting THAT exact sentence, with NO text or letters. "
+        "label: 2-4 exact words summarizing THAT specific sentence (e.g. 'Loyal Companionship', 'Protective Instincts', 'Daily Exercise'). "
+        "nodes: 2 or 3 exact key words/phrases taken DIRECTLY from THAT spoken sentence with 1 fitting emoji each (max 18 chars each). "
+        "prompt: ONE crisp English 2D vector illustration scene (max 24 words) literally depicting THAT exact spoken sentence with accurate anatomy and NO text, letters, or numbers. "
         "Match the array length of slides and points strictly."
     )
     try:
@@ -764,6 +752,13 @@ def image():
     if ck in _img_cache:
         return jsonify(url=_img_cache[ck])
     uri, why = None, []
+    if request.args.get("exact") == "1" and style == "photo" and q:
+        try:
+            uri = _commons(q)
+            if not uri:
+                why.append("commons(exact): no photo found")
+        except Exception as e:
+            why.append("commons(exact): %s" % e)
     key = os.getenv("PEXELS_API_KEY", "").strip()
     if style == "photo":
         if not key or key.startswith("paste_"):
@@ -853,14 +848,15 @@ def smart_format():
         f"Current active topic on board: {current_topic or 'None yet'}. "
         "The teacher just spoke aloud. Remove ALL filler phrases ('okay let's see', 'now we can start', 'which is related to', 'and all', 'basically', 'you know', 'so yeah'). "
         "Identify the exact hierarchy of what was said: "
-        "1) If the speaker is introducing or naming a new main topic, set 'title' (bold heading) and 'talking_about' (2-4 words naming what we are talking about). "
+        "1) If NO 'Current active topic on board' is set yet, set 'title' (bold heading) and 'talking_about' (2-4 words). "
+        "If 'Current active topic on board' IS ALREADY set and the teacher is continuing or elaborating on the SAME lesson, keep 'title' EMPTY ('') and keep adding to the same topic (set 'talking_about' to the specific detail or topic). Only set a new 'title' if the teacher explicitly says they are switching to a completely unrelated new chapter/topic. "
         "2) Classify each extracted point in 'points' with a 'level': "
-        "'subpoint' (a key sub-topic, feature, property, type, or step under the main topic — give it a colorful 1-2 word 'label') OR "
+        "'subpoint' (a key sub-topic, feature, property, type, or step — give it a colorful 1-2 word 'label') OR "
         "'common' (a general supporting detail, ordinary explanation, or everyday example line). "
         "3) If a technical/math/history term is mentioned, fill 'definition' (1-line meaning), 'formula' (clean Unicode symbols like ∂f/∂x, ∫, ∑, √, x², → — NEVER LaTeX backslashes or $), and 'important' (key exam fact/year/complexity). "
-        "4) ALWAYS provide 'image_query' (2-4 crisp English keywords for ONE concrete subject spoken, e.g. 'India political map', 'Raigad fort Maharashtra', 'golden retriever dog', 'array memory blocks') and "
-        "'image_prompt' (ONE English sentence, max 30 words, describing ONE simple, clean, uncluttered visual scene with ONE concrete main subject, natural setting, and accurate anatomy — "
-        "matching PPT slide image quality. Literally show the subject in its field, NEVER metaphors or puns, and NEVER include signs, banners, labels, letters, words, numbers, or text in the picture). "
+        "4) ALWAYS provide 'image_query' (3-5 crisp English keywords matching the EXACT specific object, place, event, or concept in the latest sentence just spoken — NEVER a broad generic topic! E.g. if teacher talks about 'Gangotri glacier origin of Ganga', use 'Gangotri glacier Ganga origin', NOT 'India'; if 'India river system map', use 'India rivers drainage map') and "
+        "'image_prompt' (ONE English sentence, max 30 words, describing ONE simple, clean, uncluttered visual scene depicting THAT EXACT specific detail spoken right now, with concrete objects, natural setting, and accurate anatomy — "
+        "matching PPT slide image quality. Literally show that specific detail, NEVER metaphors or puns, and NEVER include signs, banners, labels, letters, words, numbers, or text in the picture). "
         f"Set 'image_style' to '{'photo' if is_real_subj else '2d'}' (use 'photo' for real maps, historical forts, monuments, people, or places; '2d' for diagrams, math curves, DSA structures, or concepts). "
         "Return ONLY JSON: "
         '{"talking_about":"...","title":"...","points":[{"level":"subpoint|common","label":"...","text":"...","color":"#38bdf8|#ffd54a|#43d97b|#ff9e55|#f472b6"}],'
@@ -907,78 +903,122 @@ def smart_format():
 
 @app.route("/smart_search")
 def smart_search():
-    """Search real educational visuals (Wikimedia Commons + Wikipedia summary + Google search links) for non-coding subjects."""
+    """Search accurate educational visuals (ranked Wikipedia + Wikimedia Commons bitmap/SVG maps + AI variations) returning >=5 relevant images."""
     q = (request.args.get("q") or "").strip()[:120]
     subject = (request.args.get("subject") or "General").strip()[:60]
     if not q:
         return jsonify(error="Please enter something to search."), 400
 
-    summary, wiki_title, wiki_url = "", "", ""
-    results = []
-    search_q = q if subject in ("General", "English") or subject.lower() in q.lower() else f"{q}"
+    # Clean apostrophes & stop words into normalized keywords for strict relevance scoring
+    norm_q = re.sub(r"['’]s\b", "", q, flags=re.I)
+    norm_q = re.sub(r"[^\w\s-]", " ", norm_q)
+    norm_q = re.sub(r"\s+", " ", norm_q).strip()
+    stop_w = {"the", "of", "in", "on", "at", "to", "for", "and", "or", "a", "an", "with", "about"}
+    kws = [w.lower().rstrip("s") for w in norm_q.split() if len(w) > 1 and w.lower() not in stop_w]
+    if not kws:
+        kws = [w.lower() for w in norm_q.split() if w]
 
-    # 1. Wikipedia concise summary + lead image (try exact query first so e.g. 'India map' doesn't hit generic 'Map')
+    def rel_score(text):
+        tl = re.sub(r"[^\w\s]", " ", str(text or "").lower())
+        words = set(tl.split())
+        stems = {w.rstrip("s") for w in words}
+        hits = sum(1 for k in kws if k in stems or k in tl)
+        return hits
+
+    summary, wiki_title, wiki_url = "", "", ""
+    results, seen_urls = [], set()
+
+    def add_result(title, url, source):
+        if not url or url in seen_urls:
+            return
+        seen_urls.add(url)
+        results.append({"title": title[:60], "url": url, "source": source})
+
+    # 1. Wikipedia article summary + lead thumbnail
     try:
         wapi = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-            "action": "query", "list": "search", "srsearch": q,
-            "srlimit": 3, "format": "json",
+            "action": "query", "list": "search", "srsearch": norm_q, "srlimit": 4, "format": "json",
         })
         hits = json.loads(_get(wapi, timeout=8)[0]).get("query", {}).get("search") or []
         if not hits and subject not in ("General", "English"):
             wapi2 = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-                "action": "query", "list": "search", "srsearch": f"{q} {subject}", "srlimit": 2, "format": "json",
+                "action": "query", "list": "search", "srsearch": f"{norm_q} {subject}", "srlimit": 3, "format": "json",
             })
             hits = json.loads(_get(wapi2, timeout=8)[0]).get("query", {}).get("search") or []
         if hits:
-            best = next((h for h in hits if len(h["title"].split()) > 1 or h["title"].lower() in q.lower()), hits[0])
+            best = max(hits, key=lambda h: (rel_score(h.get("title")), len(h.get("title", "").split())))
             wiki_title = best["title"]
             s_url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(wiki_title.replace(" ", "_"))
             sdata = json.loads(_get(s_url, timeout=8)[0])
             summary = str(sdata.get("extract") or "").strip()[:360]
             wiki_url = (sdata.get("content_urls") or {}).get("desktop", {}).get("page", "")
             thumb = (sdata.get("thumbnail") or {}).get("source")
-            if thumb:
+            if thumb and rel_score(wiki_title) >= min(2, len(kws)):
                 try:
-                    results.append({"title": wiki_title, "url": _data_uri(*_get(thumb, timeout=10)), "source": "Wikipedia"})
+                    add_result(wiki_title, _data_uri(*_get(thumb, timeout=10)), "Wikipedia")
                 except Exception:
                     pass
     except Exception:
         pass
 
-    # 2. Wikimedia Commons real photos / maps / historical visuals
-    try:
-        capi = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
-            "action": "query", "generator": "search", "gsrsearch": "filetype:bitmap " + search_q, "gsrnamespace": 6,
-            "gsrlimit": 6, "prop": "imageinfo", "iiprop": "url|mime", "iiurlwidth": 800, "format": "json",
-        })
-        pages = json.loads(_get(capi, timeout=10)[0]).get("query", {}).get("pages", {})
-        for p in sorted(pages.values(), key=lambda x: x.get("index", 99)):
-            ii = (p.get("imageinfo") or [{}])[0]
-            if ii.get("mime") in ("image/jpeg", "image/png") and ii.get("thumburl"):
-                try:
-                    uri = _data_uri(*_get(ii["thumburl"], timeout=10))
-                    title = str(p.get("title") or q).removeprefix("File:").rsplit(".", 1)[0][:50]
-                    results.append({"title": title, "url": uri, "source": "Wikimedia"})
-                    if len(results) >= 5:
-                        break
-                except Exception:
-                    continue
-    except Exception:
-        pass
-
-    # 3. Ensure at least one clean visual even if Commons has nothing
-    if not results:
+    # 2. Wikimedia Commons (both bitmap photos AND SVG maps/diagrams rendered to PNG via iiurlwidth=800), scored by keyword accuracy
+    candidates = []
+    search_variants = [norm_q]
+    if len(kws) >= 2:
+        search_variants.append(" ".join(kws))
+    for sq in search_variants:
         try:
-            style = "photo" if subject in ("History", "Geography") else "2d"
-            uri = None
-            try:
-                uri = _cloudflare(f"{q} ({subject}), clear educational visual, no text, no watermark")
-            except Exception:
-                uri = _gemini_svg(f"{q} ({subject})", "2d")
-            if uri:
-                results.append({"title": q, "url": uri, "source": "ClassMitra AI"})
+            capi = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "query", "generator": "search", "gsrsearch": sq, "gsrnamespace": 6,
+                "gsrlimit": 16, "prop": "imageinfo", "iiprop": "url|mime", "iiurlwidth": 800, "format": "json",
+            })
+            pages = json.loads(_get(capi, timeout=10)[0]).get("query", {}).get("pages", {})
+            for p in pages.values():
+                ii = (p.get("imageinfo") or [{}])[0]
+                if ii.get("mime") in ("image/jpeg", "image/png", "image/svg+xml") and ii.get("thumburl"):
+                    ftitle = str(p.get("title") or q).removeprefix("File:").rsplit(".", 1)[0]
+                    sc = rel_score(ftitle)
+                    if sc >= min(2, len(kws)):
+                        candidates.append((sc, -p.get("index", 99), ftitle, ii["thumburl"]))
         except Exception:
             pass
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    seen_titles = set()
+    for sc, _, ftitle, turl in candidates:
+        if ftitle in seen_titles:
+            continue
+        seen_titles.add(ftitle)
+        try:
+            add_result(ftitle, _data_uri(*_get(turl, timeout=10)), "Wikimedia")
+            if len(results) >= 6:
+                break
+        except Exception:
+            continue
+
+    # 3. Guarantee at least 5 exact visual images related to the user's search text via Cloudflare / SVG variations
+    ai_variants = [
+        "",
+        ", clean educational diagram view",
+        ", detailed high-clarity perspective",
+        ", bright textbook visual",
+        ", realistic educational illustration",
+    ]
+    style_hint = "realistic detailed educational photo/map visual" if subject in ("History", "Geography") else "clear colorful 2D educational visual"
+    vi = 0
+    while len(results) < 5 and vi < len(ai_variants):
+        v_prompt = f"{norm_q} ({subject}), {style_hint}{ai_variants[vi]}, accurate depiction, no blurry artifacts, no watermark"
+        uri = None
+        try:
+            uri = _cloudflare(v_prompt)
+        except Exception:
+            if vi == 0:
+                try:
+                    uri = _gemini_svg(f"{norm_q} ({subject})", "2d")
+                except Exception:
+                    uri = None
+        if uri:
+            add_result(f"{q} ({vi + 1})", uri, "ClassMitra AI")
+        vi += 1
 
     return jsonify(
         query=q,
@@ -987,7 +1027,7 @@ def smart_search():
         wiki_url=wiki_url,
         google_url="https://www.google.com/search?" + urllib.parse.urlencode({"q": f"{q} {subject}".strip()}),
         google_images_url="https://www.google.com/search?" + urllib.parse.urlencode({"tbm": "isch", "q": f"{q} {subject}".strip()}),
-        images=results,
+        images=results[:6],
     )
 
 

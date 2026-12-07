@@ -747,11 +747,20 @@ function ensureClips(spokenSlides) {
 function activeClip() {
   if (!window.Explain) return null;
   const sl = L.clips && L.clips[L.i];
-  if (sl && sl[L.part] && sl[L.part].scene) return sl[L.part];
+  const clip = (sl && sl[L.part] && sl[L.part].scene) ? sl[L.part] : null;
+  if (clip) {
+    if (window.Explain.preload) {
+      window.Explain.preload(clip);
+      if (sl[L.part + 1]) window.Explain.preload(sl[L.part + 1]);
+    }
+    return clip;
+  }
   const d = window.Studio && window.Studio.lessonData();
   const topic = (d && d.points && d.points[0] && d.points[0][0] && d.points[0][0].text) || "";
   const txt = L.parts[L.part] || (d && (d.points[L.i] || [])[L.part]?.text) || "";
-  return window.Explain.inferClip(txt, topic);
+  const inf = window.Explain.inferClip(txt, topic);
+  if (window.Explain.preload) window.Explain.preload(inf);
+  return inf;
 }
 
 function caption(text, big) {
@@ -806,15 +815,23 @@ function drawScene(open, amp, t) {
   caption(cap, L.state === "teaching");
   if (bestMode && window.Explain) {
     if (L.state === "teaching" && activeTarget) {
+      const cx = activeTarget.x + (918 - activeTarget.x) * 0.5, cy = 518;
+      const p0x = activeTarget.x, p0y = activeTarget.y, p2x = 922, p2y = 508;
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 165, 64, 0.55)"; ctx.lineWidth = 2.2; ctx.setLineDash([6, 6]);
-      ctx.beginPath(); ctx.moveTo(activeTarget.x, activeTarget.y);
-      ctx.quadraticCurveTo(activeTarget.x + (918 - activeTarget.x) * 0.5, 515, 922, 508);
-      ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = "#ff9130"; ctx.beginPath(); ctx.arc(922, 508, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255, 145, 48, 0.24)"; ctx.lineWidth = 7; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.quadraticCurveTo(cx, cy, p2x, p2y); ctx.stroke();
+      ctx.strokeStyle = "#ff9130"; ctx.lineWidth = 2.4; ctx.setLineDash([7, 6]);
+      ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.quadraticCurveTo(cx, cy, p2x, p2y); ctx.stroke();
+      ctx.setLineDash([]);
+      // Animated energy orb travelling from exact slide text line to explanation animation
+      const u = (t * 0.95) % 1, mu = 1 - u;
+      const ox = mu * mu * p0x + 2 * mu * u * cx + u * u * p2x;
+      const oy = mu * mu * p0y + 2 * mu * u * cy + u * u * p2y;
+      ctx.fillStyle = "#ffd54a"; ctx.beginPath(); ctx.arc(ox, oy, 5.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ff9130"; ctx.beginPath(); ctx.arc(p2x, p2y, 5.5, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
-    window.Explain.drawBox(ctx, 914, 496, 350, 210, activeClip(), t, L.frac);
+    window.Explain.drawBox(ctx, 914, 496, 350, 210, activeClip(), t, L.frac, L.state === "teaching" ? (L.parts[L.part] || "") : "");
   }
   drawFigure(open, amp, t, activeTarget);
 }

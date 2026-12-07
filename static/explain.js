@@ -28,56 +28,32 @@ function getClipImg(prompt) {
 }
 
 function inferClip(text, topic) {
-  const s = (String(text || "") + " " + String(topic || "")).toLowerCase();
-  const pt = String(text || "").toLowerCase();
-  if (/best friend|companionship|loyal|love|affection|petting|hug|bonding|warm/.test(pt)) {
-    return { scene: "pet_love", label: "Loyalty & Care", mood: "love", nodes: ["🐶 Loyal Dog", "🤝 Trust", "❤️ Care"], prompt: "Warm 2D illustration of a happy person gently petting a golden dog in a sunny park" };
-  }
-  if (/security|police|guard|protect|rescue|safe|shield|guarding/.test(pt)) {
-    return { scene: "protect_guard", label: "Safety & Guard", mood: "energy", nodes: ["🛡️ Guard", "🚨 Alert", "🏠 Safe"], prompt: "2D illustration of a loyal guard dog protecting a cozy home" };
-  }
-  if (/food|water|health|clean|shelter|medical|exercise|care/.test(pt)) {
-    return { scene: "care_health", label: "Health & Care", mood: "love", nodes: ["💧 Care", "❤️ Health", "✨ Active"], prompt: "2D illustration of healthy pet care with fresh water and exercise" };
-  }
-  if (/disadvantage|risk|cost|damage|danger|problem|drawback|harm|untrained/.test(pt)) {
-    return { scene: "warning_fix", label: "Care & Caution", mood: "alert", nodes: ["⚠️ Risk", "🔧 Attention", "✅ Safe"], prompt: "2D illustration showing caution and careful training" };
-  }
-  if (/breed|size|play|run|park|fun|joy|jump|ball|outdoor/.test(pt)) {
-    return { scene: "pet_play", label: "Play & Joy", mood: "joy", nodes: ["🐕 Active", "⚽ Play", "😊 Happy"], prompt: "2D illustration of a joyful dog playing with a ball on sunny green grass" };
-  }
-  if (/atom|chem|physic|lab|react|acid|molecule|energy|volt|electric|experiment/.test(s)) {
-    return { scene: "science_lab", label: "Science Lab", mood: "energy", nodes: ["🧪 Lab", "⚛️ Atom", "⚡ Energy"], prompt: "2D illustration of colorful science lab beakers and atom" };
-  }
-  if (/planet|space|orbit|solar|moon|star|rocket|gravity|universe|earth/.test(s)) {
-    return { scene: "space_cosmos", label: "Space & Orbit", mood: "sparkle", nodes: ["🪐 Orbit", "🚀 Rocket", "✨ Cosmos"], prompt: "2D illustration of planets and a rocket in space" };
-  }
-  if (/java|python|code|program|algorithm|software|syntax|compile|debug|web/.test(s)) {
-    return { scene: "code_build", label: "Code & Build", mood: "flow", nodes: ["💻 Code", "⚙️ Build", "🚀 App"], prompt: "2D illustration of clean code editor and software gear" };
-  }
-  if (/dog|puppy|pet|animal/.test(s)) {
-    return { scene: "pet_love", label: "Friendly Pet", mood: "love", nodes: ["🐶 Pet", "🤝 Bond", "❤️ Care"], prompt: "Warm 2D illustration of a happy dog with its owner" };
-  }
-  if (/book|read|story|learn|history|school|study|lesson|knowledge/.test(s)) {
-    return { scene: "learn_book", label: "Learn & Grow", mood: "sparkle", nodes: ["📖 Study", "💡 Idea", "🎓 Learn"], prompt: "2D illustration of an open glowing book with ideas" };
-  }
-  if (/cycle|repeat|loop|stage|water cycle|life cycle/.test(s)) {
-    return { scene: "cycle", label: "Cycle Process", mood: "flow", nodes: ["🔄 Start", "⚙️ Process", "✨ Repeat"], prompt: "2D circular cycle diagram" };
-  }
-  if (/network|internet|computer|data|server|cloud|ai|app/.test(s)) {
-    return { scene: "network", label: "Connected System", mood: "energy", nodes: ["💻 Input", "⚡ Process", "📡 Output"], prompt: "2D illustration of connected devices sharing glowing data" };
-  }
-  if (/plant|tree|sun|rain|farm|crop|nature|soil|green|leaf/.test(s)) {
-    return { scene: "nature_grow", label: "Natural Growth", mood: "nature", nodes: ["☀️ Sun", "💧 Water", "🌱 Grow"], prompt: "2D illustration of sunlight and rain helping green plants grow" };
-  }
-  if (/advantage|benefit|grow|profit|success|improve|better|fast/.test(pt)) {
-    return { scene: "chart_up", label: "Key Benefit", mood: "sparkle", nodes: ["📈 Growth", "💡 Value", "⭐ Success"], prompt: "2D illustration of upward growth chart" };
-  }
-  if (/family|team|people|human|friend|teach|help|together|social/.test(pt)) {
-    return { scene: "teamwork", label: "Together", mood: "joy", nodes: ["🧑 People", "💬 Share", "🤝 Bond"], prompt: "2D illustration of friendly people helping each other" };
-  }
-  const words = String(text || "").replace(/[^\w\s]/g, "").split(/\s+/).filter((w) => w.length > 3).slice(0, 3);
-  const nodes = words.length >= 2 ? words.map((w) => "• " + w.slice(0, 12)) : ["💡 Concept", "✨ Explained"];
-  return { scene: "flow", label: words[0] ? words[0].slice(0, 16) : "Visual Flow", mood: "flow", nodes, prompt: text || "2D educational diagram" };
+  const pt = String(text || "").trim();
+  const low = pt.toLowerCase();
+  const stop = new Set(["this", "that", "with", "from", "they", "them", "their", "have", "will", "been", "being", "about", "which", "when", "where", "there", "these", "those", "because", "through", "into", "very", "also", "more", "most", "such", "some", "many", "your", "each", "other", "make", "makes"]);
+  const words = pt.replace(/[^\w\s]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !stop.has(w.toLowerCase()));
+  const uniq = [];
+  words.forEach((w) => { if (!uniq.some((u) => u.toLowerCase() === w.toLowerCase())) uniq.push(w); });
+  const label = uniq.slice(0, 2).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") || "Live Concept";
+  const nodes = uniq.length ? uniq.slice(0, 3).map((w) => "✨ " + w.slice(0, 14)) : ["💡 Concept", "✨ Explained"];
+
+  let mood = "sparkle";
+  if (/love|care|affection|heart|warm|friend|bond|compassion|loyal/.test(low)) mood = "love";
+  else if (/play|joy|happy|fun|smile|enjoy|celebrate/.test(low)) mood = "joy";
+  else if (/risk|warn|danger|problem|cost|harm|disadvantage|error/.test(low)) mood = "alert";
+  else if (/plant|tree|rain|sun|nature|river|forest|earth|green/.test(low)) mood = "nature";
+  else if (/energy|electric|speed|power|fast|process|system/.test(low)) mood = "energy";
+
+  let scene = "custom_illust";
+  if (/\b(atom|molecule|flask|chemical reaction|beaker|acid)\b/.test(low)) scene = "science_lab";
+  else if (/\b(planet|solar system|orbit|rocket|galaxy|astronaut)\b/.test(low)) scene = "space_cosmos";
+  else if (/\b(water cycle|life cycle|repeating cycle)\b/.test(low)) scene = "cycle";
+  else if (/\b(network topology|server cluster|connected nodes)\b/.test(low)) scene = "network";
+
+  const prompt = pt
+    ? `Clean 2D educational illustration literally depicting: ${pt.slice(0, 160)}, clear main subject, accurate anatomy, vibrant colors, zero text or letters`
+    : "Clean 2D educational visual diagram, zero text";
+  return { scene, label: label.slice(0, 24), mood, nodes, prompt };
 }
 
 function drawHeart(c, x, y, sz, alpha, col) {
@@ -480,28 +456,71 @@ function sceneWarningFix(c, x, y, w, h, ct, clip) {
   drawNodesBar(c, x, y, w, h, clip.nodes, ct);
 }
 
-function sceneCustomIllust(c, x, y, w, h, ct, clip) {
-  const im = getClipImg(clip.prompt);
-  if (im) {
-    const z = 1.04 + 0.08 * (0.5 + 0.5 * Math.sin(ct * 0.8));
-    const sw = im.width / z, sh = (sw * h) / w;
-    const sx = (im.width - sw) * (0.5 + 0.15 * Math.sin(ct * 0.5));
-    const sy = lim((im.height - sh) * 0.45, 0, Math.max(0, im.height - sh));
-    c.drawImage(im, sx, sy, sw, Math.min(sh, im.height), x, y, w, h);
-    drawParticles(c, x, y, w, h, clip.mood, ct);
-    drawNodesBar(c, x, y, w, h, clip.nodes, ct);
+function drawSpokenStrip(c, x, y, w, h, spoken, nodes, frac, t) {
+  const sy = y + h - 36;
+  c.fillStyle = "rgba(10, 16, 36, 0.88)";
+  c.fillRect(x, sy, w, 36);
+  c.strokeStyle = "rgba(255, 145, 48, 0.4)"; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(x, sy); c.lineTo(x + w, sy); c.stroke();
+
+  const raw = String(spoken || "").replace(/\s+/g, " ").trim();
+  const words = raw ? raw.split(" ") : [];
+  if (words.length >= 2) {
+    const activeIdx = Math.min(words.length - 1, Math.floor(lim(frac || 0, 0, 0.999) * words.length));
+    const winStart = Math.max(0, Math.min(words.length - 6, activeIdx - 2));
+    const slice = words.slice(winStart, winStart + 6);
+    c.font = `700 12px ${UIF}`; c.textBaseline = "middle";
+    const widths = slice.map((wd) => c.measureText(wd + " ").width);
+    const totalW = widths.reduce((a, b) => a + b, 0);
+    let cx = x + Math.max(12, (w - totalW) / 2);
+    const cy = sy + 17;
+    slice.forEach((wd, k) => {
+      const isCur = (winStart + k) === activeIdx;
+      const isPast = (winStart + k) < activeIdx;
+      if (isCur) {
+        c.fillStyle = "rgba(255, 145, 48, 0.28)";
+        rr(c, cx - 4, cy - 10, widths[k] + 4, 20, 6); c.fill();
+        c.fillStyle = "#ffd54a";
+      } else {
+        c.fillStyle = isPast ? "#e2ebff" : "rgba(200, 214, 240, 0.58)";
+      }
+      c.textAlign = "left";
+      c.fillText(wd, cx, cy);
+      cx += widths[k];
+    });
   } else {
-    // While the 2D custom visual finishes loading, show an informative topic flow with live pulse
-    sceneFlowOrCycle(c, x, y, w, h, ct, false, clip);
+    drawNodesBar(c, x, y, w, h, nodes, t);
   }
 }
 
-function drawBox(c, x, y, w, h, clip, t, frac) {
-  const data = clip || { scene: "flow", label: "Visual Story", mood: "sparkle", nodes: ["💡 Topic", "✨ Visual"] };
+function sceneCustomIllust(c, x, y, w, h, ct, clip, frac, spoken) {
+  const im = getClipImg(clip.prompt);
+  if (im) {
+    const z = 1.04 + 0.09 * (0.5 + 0.5 * Math.sin(ct * 0.85));
+    const sw = im.width / z, sh = (sw * h) / w;
+    const sx = (im.width - sw) * (0.5 + 0.16 * Math.sin(ct * 0.55));
+    const sy = lim((im.height - sh) * 0.42, 0, Math.max(0, im.height - sh));
+    c.drawImage(im, sx, sy, sw, Math.min(sh, im.height), x, y, w, h);
+    // Subtle dark gradient at bottom so live spoken words stay super readable
+    const shade = c.createLinearGradient(0, y + h * 0.55, 0, y + h);
+    shade.addColorStop(0, "rgba(10, 16, 36, 0)");
+    shade.addColorStop(1, "rgba(10, 16, 36, 0.72)");
+    c.fillStyle = shade; c.fillRect(x, y + h * 0.55, w, h * 0.45);
+    drawParticles(c, x, y, w, h, clip.mood, ct);
+    drawSpokenStrip(c, x, y, w, h, spoken, clip.nodes, frac, ct);
+  } else {
+    // Rich visual flow while the custom 2D artwork loads
+    sceneFlowOrCycle(c, x, y, w, h, ct, false, clip);
+    drawSpokenStrip(c, x, y, w, h, spoken, clip.nodes, frac, ct);
+  }
+}
+
+function drawBox(c, x, y, w, h, clip, t, frac, spoken) {
+  const data = clip || { scene: "custom_illust", label: "Visual Story", mood: "sparkle", nodes: ["💡 Topic", "✨ Visual"] };
   const key = `${data.scene}|${data.label}|${(data.nodes || []).join()}`;
   if (key !== lastKey) { lastKey = key; enterT = t; }
   const ct = Math.max(0, t - enterT);
-  const fade = lim(ct / 0.28, 0.2, 1);
+  const fade = lim(ct / 0.28, 0.25, 1);
 
   c.save();
   c.shadowColor = "rgba(0,0,0,0.55)"; c.shadowBlur = 18;
@@ -511,11 +530,7 @@ function drawBox(c, x, y, w, h, clip, t, frac) {
   c.save(); rr(c, x, y, w, h, 18); c.clip();
   c.globalAlpha = fade;
   const sc = data.scene;
-  if (sc === "pet_love") scenePetLove(c, x, y, w, h, ct, data);
-  else if (sc === "pet_play") scenePetPlay(c, x, y, w, h, ct, data);
-  else if (sc === "protect_guard") sceneProtectGuard(c, x, y, w, h, ct, data);
-  else if (sc === "care_health") sceneCareHealth(c, x, y, w, h, ct, data);
-  else if (sc === "science_lab") sceneScienceLab(c, x, y, w, h, ct, data);
+  if (sc === "science_lab") sceneScienceLab(c, x, y, w, h, ct, data);
   else if (sc === "space_cosmos") sceneSpaceCosmos(c, x, y, w, h, ct, data);
   else if (sc === "code_build") sceneCodeBuild(c, x, y, w, h, ct, data);
   else if (sc === "learn_book") sceneLearnBook(c, x, y, w, h, ct, data);
@@ -523,22 +538,20 @@ function drawBox(c, x, y, w, h, clip, t, frac) {
   else if (sc === "cycle") sceneFlowOrCycle(c, x, y, w, h, ct, true, data);
   else if (sc === "network") sceneNetwork(c, x, y, w, h, ct, data);
   else if (sc === "chart_up") sceneChartUp(c, x, y, w, h, ct, data);
-  else if (sc === "teamwork") sceneTeamwork(c, x, y, w, h, ct, data);
-  else if (sc === "warning_fix") sceneWarningFix(c, x, y, w, h, ct, data);
-  else if (sc === "custom_illust") sceneCustomIllust(c, x, y, w, h, ct, data);
-  else sceneFlowOrCycle(c, x, y, w, h, ct, false, data);
+  else sceneCustomIllust(c, x, y, w, h, ct, data, frac, spoken);
+  if (sc !== "custom_illust" && sc !== "flow") drawSpokenStrip(c, x, y, w, h, spoken, data.nodes, frac, ct);
   c.globalAlpha = 1;
 
-  const badge = `✨ ${data.label || "Visual Story"}`;
+  const badge = `✨ ${data.label || "Live Visual"}`;
   c.font = `700 12px ${UIF}`;
   const bw = Math.min(w - 20, c.measureText(badge).width + 22);
-  c.fillStyle = "rgba(13, 21, 42, 0.84)"; rr(c, x + 10, y + 8, bw, 24, 12); c.fill();
+  c.fillStyle = "rgba(13, 21, 42, 0.88)"; rr(c, x + 10, y + 8, bw, 24, 12); c.fill();
   c.fillStyle = "#ffd56a"; c.textAlign = "left"; c.textBaseline = "middle";
   c.fillText(badge, x + 21, y + 20);
 
   // Synced timeline progress strip at bottom of corner card
   if (frac > 0) {
-    c.fillStyle = "rgba(255, 145, 48, 0.9)";
+    c.fillStyle = "rgba(255, 145, 48, 0.95)";
     c.fillRect(x, y + h - 3.5, w * lim(frac, 0, 1), 3.5);
   }
   c.restore();
@@ -547,5 +560,5 @@ function drawBox(c, x, y, w, h, clip, t, frac) {
   c.restore();
 }
 
-window.Explain = { inferClip, drawBox, preload: (clip) => { if (clip && clip.scene === "custom_illust") getClipImg(clip.prompt); } };
+window.Explain = { inferClip, drawBox, preload: (clip) => { if (clip && clip.prompt) getClipImg(clip.prompt); } };
 })();

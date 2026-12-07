@@ -25,7 +25,7 @@ const STARTERS = {
 
 let color = COLORS[0][1], brushSize = 5;
 let erasing = false, eraserMode = "lasso", eraserSize = 32; // lasso (circle area) or brush
-let drawing = false, lastPt = null, lassoPts = [], preLassoSnap = null;
+let drawing = false, lastPt = null, downClientPt = null, lassoPts = [], preLassoSnap = null;
 let fontSize = 20, smartNotes = true, textEditMode = false, sideMode = "none"; // none | code | visual
 let lastStarter = STARTERS.python;
 const history = [];
@@ -106,6 +106,7 @@ function loadPage(idx) {
     $("tvDiagramWrap").hidden = true;
     $("tvBodyGrid").classList.remove("has-diagram");
   }
+  hideDiagramDelete();
   ctx.clearRect(0, 0, cv.width, cv.height);
   if (p.inkDataUrl) {
     const im = new Image();
@@ -128,7 +129,7 @@ $("newPageBtn").onclick = () => createNewPage(false);
 
 function ensureSpaceOrNewPage() {
   const box = $("tvContent");
-  if (box.scrollHeight > box.clientHeight - 10 && (pages[curIdx].cards.length > 0 || pages[curIdx].title)) {
+  if (box.scrollHeight > box.clientHeight + 18 && pages[curIdx].cards.length >= 6) {
     createNewPage(true);
   }
 }
@@ -255,7 +256,7 @@ cv.addEventListener("pointerdown", (ev) => {
   pencilPop.hidden = true; eraserPop.hidden = true;
   try { cv.setPointerCapture(ev.pointerId); } catch (_) {}
   pushHistory();
-  drawing = true; lastPt = pt(ev);
+  drawing = true; lastPt = pt(ev); downClientPt = { x: ev.clientX, y: ev.clientY };
 
   if (erasing && eraserMode === "lasso") {
     lassoPts = [lastPt];
@@ -295,7 +296,7 @@ cv.addEventListener("pointermove", (ev) => {
   lastPt = p;
 });
 
-const stopDraw = () => {
+const stopDraw = (ev) => {
   if (!drawing) return;
   drawing = false; lastPt = null;
   if (erasing && eraserMode === "lasso" && preLassoSnap) {
@@ -310,7 +311,17 @@ const stopDraw = () => {
       statusEl.textContent = "Erased selected circled area";
     }
     lassoPts = []; preLassoSnap = null;
+  } else if (ev && downClientPt && !$("tvDiagramWrap").hidden) {
+    const dist = Math.hypot(ev.clientX - downClientPt.x, ev.clientY - downClientPt.y);
+    const dr = $("tvDiagramWrap").getBoundingClientRect();
+    if (dist < 6 && ev.clientX >= dr.left && ev.clientX <= dr.right && ev.clientY >= dr.top && ev.clientY <= dr.bottom) {
+      if (history.length) ctx.putImageData(history.pop(), 0, 0);
+      toggleDiagramDelete();
+    } else if (dist >= 6) {
+      hideDiagramDelete();
+    }
   }
+  downClientPt = null;
   saveCurrentPage();
 };
 cv.addEventListener("pointerup", stopDraw);
@@ -329,6 +340,39 @@ function saveToStorage(item) {
   renderStorage();
 }
 
+function hideDiagramDelete() {
+  $("tvDiagramDelBtn").hidden = true;
+  $("tvDiagramWrap").classList.remove("selected");
+}
+
+function toggleDiagramDelete() {
+  if ($("tvDiagramWrap").hidden) return;
+  const show = $("tvDiagramDelBtn").hidden;
+  if (show) {
+    const br = $("tvBoardWrap").getBoundingClientRect();
+    const dr = $("tvDiagramWrap").getBoundingClientRect();
+    $("tvDiagramDelBtn").style.top = Math.max(8, dr.top - br.top + 10) + "px";
+    $("tvDiagramDelBtn").style.right = Math.max(8, br.right - dr.right + 10) + "px";
+    $("tvDiagramDelBtn").hidden = false;
+    $("tvDiagramWrap").classList.add("selected");
+  } else {
+    hideDiagramDelete();
+  }
+}
+
+$("tvDiagramWrap").onclick = () => toggleDiagramDelete();
+$("tvDiagramDelBtn").onclick = (ev) => {
+  ev.stopPropagation();
+  pages[curIdx].diagramSrc = "";
+  pages[curIdx].diagramCap = "";
+  $("tvDiagramImg").removeAttribute("src");
+  $("tvDiagramWrap").hidden = true;
+  $("tvBodyGrid").classList.remove("has-diagram");
+  hideDiagramDelete();
+  saveCurrentPage();
+  statusEl.textContent = `Deleted image from Slide ${curIdx + 1}`;
+};
+
 function insertVisualOnSlide(url, cap) {
   if (!url) return;
   pages[curIdx].diagramSrc = url;
@@ -338,8 +382,9 @@ function insertVisualOnSlide(url, cap) {
   $("tvDiagramCap").hidden = !cap;
   $("tvDiagramWrap").hidden = false;
   $("tvBodyGrid").classList.add("has-diagram");
+  hideDiagramDelete();
   saveToStorage({ title: cap || "Board Visual", url });
-  statusEl.textContent = `Added "${cap || "visual"}" onto Slide ${curIdx + 1}`;
+  statusEl.textContent = `Added "${cap || "visual"}" onto Slide ${curIdx + 1} (click image to Delete)`;
 }
 
 function renderVisualGrid(container, items) {
@@ -432,11 +477,9 @@ async function applySmartSpeech(speech) {
       $("tvTopicName").textContent = d.talking_about;
       $("tvTopicPill").hidden = false;
     }
-    if (d.title) {
-      if (pages[curIdx].title && pages[curIdx].cards.length >= 2) createNewPage(true);
+    if (d.title && !pages[curIdx].title) {
       pages[curIdx].title = d.title;
       titleEl.textContent = d.title;
-      if (d.talking_about) { pages[curIdx].talkingAbout = d.talking_about; $("tvTopicName").textContent = d.talking_about; $("tvTopicPill").hidden = false; }
     }
     const toAdd = [];
     (d.points || []).forEach((pt) => toAdd.push({ kind: pt.level === "common" ? "common" : "subpoint", label: pt.label, text: pt.text, color: pt.color || "#38bdf8" }));
@@ -454,8 +497,8 @@ async function applySmartSpeech(speech) {
     if (d.image_prompt || d.image_query) {
       const style = d.image_style === "photo" ? "photo" : "2d";
       const targetIdx = curIdx;
-      statusEl.textContent = `Generating accurate visual for "${d.image_query || d.talking_about || "topic"}"…`;
-      fetch(`/image?style=${style}&n=${targetIdx}&q=${encodeURIComponent(d.image_query || d.talking_about || "")}&p=${encodeURIComponent(d.image_prompt || d.image_query || "")}`)
+      statusEl.textContent = `Generating exact visual for "${d.image_query || d.talking_about || "topic"}"…`;
+      fetch(`/image?style=${style}&exact=1&n=${targetIdx}&q=${encodeURIComponent(d.image_query || d.talking_about || "")}&p=${encodeURIComponent(d.image_prompt || d.image_query || "")}`)
         .then((res) => res.json())
         .then((img) => {
           if (!img.url) return;

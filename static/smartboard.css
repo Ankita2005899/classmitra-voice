@@ -78,10 +78,14 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI",syst
 
 .tv-manual{min-height:60px;font-size:21px;color:#eef3ff;white-space:pre-wrap;word-break:break-word;outline:none}
 .tv-manual:empty::before{content:attr(data-placeholder);color:rgba(200,215,245,.34);font-size:17.5px}
-.tv-diagram-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.16);border-radius:12px;padding:8px;max-height:54vh;overflow:hidden}
+.tv-diagram-wrap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.16);border-radius:12px;padding:8px;max-height:54vh;overflow:hidden;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.tv-diagram-wrap.selected{border-color:#ff4f64;box-shadow:0 0 0 2px rgba(255,79,100,.45)}
 .tv-diagram-wrap img{max-width:100%;max-height:46vh;border-radius:8px;display:block}
 .tv-diag-cap{font-size:.76rem;color:#b9c7e4;text-align:center}
 .tv-diagram-wrap[hidden]{display:none}
+.tv-diag-del{position:absolute;z-index:5;background:#c92a3e;color:#fff;border:2px solid #ffd4da;border-radius:10px;padding:6px 12px;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.55)}
+.tv-diag-del:hover{background:#e03148}
+.tv-diag-del[hidden]{display:none}
 
 .tv-interim{position:absolute;left:18px;right:18px;bottom:12px;z-index:3;background:rgba(15,24,44,.94);border:1.5px solid var(--orange);color:#ffd56a;padding:8px 14px;border-radius:10px;font-size:.96rem}
 #tvCanvas{position:absolute;inset:0;width:100%;height:100%;z-index:2;touch-action:none;cursor:crosshair}
