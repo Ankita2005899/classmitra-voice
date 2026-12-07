@@ -14,6 +14,7 @@ const COLORS = [
   ["Hot Pink", "#f472b6"],
 ];
 
+const CODING_SUBJECTS = { Python: "python", Java: "java", "C++": "cpp", C: "c", "DSA / Programming": "cpp" };
 const STARTERS = {
   python: `# Write Python here (or write with the pencil and click "Pencil -> Code")\nname = "ClassMitra"\nfor i in range(1, 4):\n    print(f"{i}. Hello from {name}!")\n`,
   java: `public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from ClassMitra Java!");\n        for (int i = 1; i <= 3; i++) {\n            System.out.println("Step " + i);\n        }\n    }\n}\n`,
@@ -22,8 +23,11 @@ const STARTERS = {
   javascript: `const name = "ClassMitra";\nfor (let i = 1; i <= 3; i++) {\n  console.log(\`\${i}. Hello from \${name} JS!\`);\n}\n`,
 };
 
-let color = COLORS[0][1], brushSize = 4, erasing = false, drawing = false, lastPt = null;
-let fontSize = 21, smartNotes = true, textEditMode = false, codeOpen = false, lastStarter = STARTERS.python;
+let color = COLORS[0][1], brushSize = 5;
+let erasing = false, eraserMode = "lasso", eraserSize = 32; // lasso (circle area) or brush
+let drawing = false, lastPt = null, lassoPts = [], preLassoSnap = null;
+let fontSize = 20, smartNotes = true, textEditMode = false, sideMode = "none"; // none | code | visual
+let lastStarter = STARTERS.python;
 const history = [];
 
 const todayStr = () => new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -32,10 +36,12 @@ $("tvDateBadge").textContent = "📅 " + todayStr();
 /* ================= Multi-Page Smart Slides ================= */
 const makePage = () => ({
   subject: $("subjectSelect").value,
+  talkingAbout: "",
   title: "",
-  cards: [], // { kind: "point"|"def"|"formula"|"imp", label, text, color }
+  cards: [],
   manual: "",
   diagramSrc: "",
+  diagramCap: "",
   inkDataUrl: "",
   code: $("codeEdit").value || STARTERS.python,
   codeLang: $("codeLang").value || "python",
@@ -58,17 +64,22 @@ function renderCards(p) {
   cardsEl.innerHTML = "";
   p.cards.forEach((c) => {
     const d = document.createElement("div");
-    d.className = "sb-card " + (c.kind || "point");
-    if (c.kind === "point" && c.color) d.style.borderLeftColor = c.color;
-    d.style.fontSize = (c.kind === "formula" ? Math.max(17, fontSize - 1) : fontSize) + "px";
-    if (c.label) {
-      const kw = document.createElement("span");
-      kw.className = "kw";
-      kw.style.color = c.color || "#38bdf8";
-      kw.textContent = c.label + ":";
-      d.append(kw);
+    const kind = c.kind || "subpoint";
+    d.className = "sb-card " + kind;
+    if (kind === "subpoint" && c.color) d.style.borderLeftColor = c.color;
+    d.style.fontSize = (kind === "common" ? Math.max(15, fontSize - 2.5) : fontSize) + "px";
+    if (kind === "common") {
+      d.textContent = "• " + c.text;
+    } else {
+      if (c.label) {
+        const kw = document.createElement("span");
+        kw.className = "kw";
+        kw.style.color = c.color || "#38bdf8";
+        kw.textContent = c.label + ":";
+        d.append(kw);
+      }
+      d.append(document.createTextNode(c.text));
     }
-    d.append(document.createTextNode(c.text));
     cardsEl.append(d);
   });
 }
@@ -79,11 +90,15 @@ function loadPage(idx) {
   $("tvSubjectBadge").textContent = p.subject;
   $("tvSlideBadge").textContent = `Slide ${curIdx + 1}`;
   $("pageLabel").textContent = `Slide ${curIdx + 1} / ${pages.length}`;
+  if (p.talkingAbout) { $("tvTopicName").textContent = p.talkingAbout; $("tvTopicPill").hidden = false; }
+  else $("tvTopicPill").hidden = true;
   titleEl.textContent = p.title || "";
   manualEl.textContent = p.manual || "";
   renderCards(p);
   if (p.diagramSrc) {
     $("tvDiagramImg").src = p.diagramSrc;
+    $("tvDiagramCap").textContent = p.diagramCap || "";
+    $("tvDiagramCap").hidden = !p.diagramCap;
     $("tvDiagramWrap").hidden = false;
     $("tvBodyGrid").classList.add("has-diagram");
   } else {
@@ -100,18 +115,13 @@ function loadPage(idx) {
   history.length = 0;
 }
 
-function goPage(idx) {
-  saveCurrentPage();
-  loadPage(idx);
-}
-
+function goPage(idx) { saveCurrentPage(); loadPage(idx); }
 function createNewPage(autoReason) {
   saveCurrentPage();
   pages.push(makePage());
   loadPage(pages.length - 1);
-  if (autoReason) statusEl.textContent = `Board filled — automatically started Slide ${pages.length}`;
+  if (autoReason) statusEl.textContent = `Slide filled — automatically started Slide ${pages.length}`;
 }
-
 $("prevPageBtn").onclick = () => curIdx > 0 && goPage(curIdx - 1);
 $("nextPageBtn").onclick = () => curIdx < pages.length - 1 && goPage(curIdx + 1);
 $("newPageBtn").onclick = () => createNewPage(false);
@@ -123,103 +133,271 @@ function ensureSpaceOrNewPage() {
   }
 }
 
-/* ================= Colorful Pencils & Drawing ================= */
-const pencilBox = $("pencils");
+/* ================= Side Panel Manager (Subject-Aware: Code vs Visual Storage) ================= */
+function setSideMode(mode) {
+  sideMode = mode;
+  $("codePanel").hidden = mode !== "code";
+  $("visualPanel").hidden = mode !== "visual";
+  $("tvFrame").classList.toggle("with-side", mode !== "none");
+  $("codeBtn").classList.toggle("active", mode === "code");
+  $("visualBtn").classList.toggle("active", mode === "visual");
+}
+
+function syncSubjectUI() {
+  const subj = $("subjectSelect").value;
+  pages[curIdx].subject = subj;
+  $("tvSubjectBadge").textContent = subj;
+  const isCoding = subj in CODING_SUBJECTS;
+  $("codeBtn").hidden = !isCoding;
+  if (!isCoding && sideMode === "code") setSideMode("none");
+  if (isCoding) {
+    $("codeLang").value = CODING_SUBJECTS[subj];
+    $("codeLang").onchange();
+  }
+  statusEl.textContent = isCoding
+    ? `${subj} selected — Coding Studio available (click 💻 Code)`
+    : `${subj} selected — use 🎤 Mic or 🗂️ Visual Storage (maps, history, diagrams)`;
+}
+$("subjectSelect").onchange = syncSubjectUI;
+$("codeBtn").onclick = () => setSideMode(sideMode === "code" ? "none" : "code");
+$("closeCodeBtn").onclick = () => setSideMode("none");
+$("visualBtn").onclick = () => setSideMode(sideMode === "visual" ? "none" : "visual");
+$("closeVisualBtn").onclick = () => setSideMode("none");
+
+/* ================= Colorful Pencils + Thickness Box & Smart TV Area/Brush Eraser ================= */
+const pencilBox = $("pencils"), pencilPop = $("pencilPopover"), eraserPop = $("eraserPopover");
+function updateLinePreview() {
+  $("pencilPreviewLine").style.height = brushSize + "px";
+  $("pencilPreviewLine").style.background = color;
+  $("pencilSizeVal").textContent = brushSize + " px";
+}
+updateLinePreview();
+
 COLORS.forEach(([name, hex], idx) => {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "swatch" + (idx === 0 ? " active" : "");
   b.style.background = hex;
   b.title = name;
-  b.onclick = () => {
-    color = hex; erasing = false; $("eraserBtn").classList.remove("active");
+  b.onclick = (ev) => {
+    ev.stopPropagation();
+    const same = color === hex && !erasing;
+    color = hex; erasing = false;
+    $("eraserBtn").classList.remove("active");
+    eraserPop.hidden = true;
     if (textEditMode) $("editTxtBtn").click();
     pencilBox.querySelectorAll(".swatch").forEach((s) => s.classList.remove("active"));
     b.classList.add("active");
-    statusEl.textContent = `Pencil: ${name}`;
+    updateLinePreview();
+    pencilPop.hidden = same ? !pencilPop.hidden : false;
+    statusEl.textContent = `Pencil: ${name} (${brushSize} px)`;
   };
   pencilBox.append(b);
 });
 
-document.querySelectorAll(".sz-btn").forEach((b) => {
-  b.onclick = () => {
-    brushSize = +b.dataset.sz;
-    document.querySelectorAll(".sz-btn").forEach((x) => x.classList.remove("active"));
-    b.classList.add("active");
-  };
-});
-
-$("eraserBtn").onclick = () => {
-  erasing = !erasing;
-  $("eraserBtn").classList.toggle("active", erasing);
-  statusEl.textContent = erasing ? "Eraser active" : "Pencil active";
+$("pencilSizeRange").oninput = () => {
+  brushSize = +$("pencilSizeRange").value;
+  updateLinePreview();
 };
+
+$("eraserBtn").onclick = (ev) => {
+  ev.stopPropagation();
+  pencilPop.hidden = true;
+  if (!erasing) {
+    erasing = true;
+    $("eraserBtn").classList.add("active");
+    eraserPop.hidden = false;
+  } else {
+    eraserPop.hidden = !eraserPop.hidden;
+  }
+  statusEl.textContent = eraserMode === "lasso"
+    ? "Circle Area Eraser — draw around any region to erase it"
+    : `Brush Eraser (${eraserSize} px)`;
+};
+
+$("erLassoBtn").onclick = () => {
+  eraserMode = "lasso"; erasing = true;
+  $("erLassoBtn").classList.add("active"); $("erBrushBtn").classList.remove("active");
+  $("erBrushCtrl").hidden = true;
+  $("erHint").textContent = "Draw a circle around anything on the board to erase that entire area.";
+};
+$("erBrushBtn").onclick = () => {
+  eraserMode = "brush"; erasing = true;
+  $("erBrushBtn").classList.add("active"); $("erLassoBtn").classList.remove("active");
+  $("erBrushCtrl").hidden = false;
+  $("erHint").textContent = "Drag across strokes to erase smoothly with the selected size.";
+};
+$("erSizeRange").oninput = () => {
+  eraserSize = +$("erSizeRange").value;
+  $("erSizeVal").textContent = eraserSize + " px";
+};
+
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".tool-anchor")) { pencilPop.hidden = true; eraserPop.hidden = true; }
+});
 
 function pushHistory() {
   if (history.length >= 25) history.shift();
   history.push(ctx.getImageData(0, 0, cv.width, cv.height));
 }
-$("undoBtn").onclick = () => { if (history.length) ctx.putImageData(history.pop(), 0, 0); };
+$("undoBtn").onclick = () => { if (history.length) { ctx.putImageData(history.pop(), 0, 0); saveCurrentPage(); } };
 $("clearDrawBtn").onclick = () => { pushHistory(); ctx.clearRect(0, 0, cv.width, cv.height); saveCurrentPage(); };
 
 function pt(ev) {
   const r = cv.getBoundingClientRect();
   return { x: ((ev.clientX - r.left) * cv.width) / r.width, y: ((ev.clientY - r.top) * cv.height) / r.height };
 }
+
 cv.addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
+  pencilPop.hidden = true; eraserPop.hidden = true;
   try { cv.setPointerCapture(ev.pointerId); } catch (_) {}
   pushHistory();
   drawing = true; lastPt = pt(ev);
+
+  if (erasing && eraserMode === "lasso") {
+    lassoPts = [lastPt];
+    preLassoSnap = ctx.getImageData(0, 0, cv.width, cv.height);
+    return;
+  }
   ctx.save();
   ctx.globalCompositeOperation = erasing ? "destination-out" : "source-over";
   ctx.fillStyle = color;
-  ctx.beginPath(); ctx.arc(lastPt.x, lastPt.y, (erasing ? brushSize * 2.4 : brushSize) / 2, 0, Math.PI * 2); ctx.fill();
+  const r = (erasing ? eraserSize : brushSize) / 2;
+  ctx.beginPath(); ctx.arc(lastPt.x, lastPt.y, r, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 });
+
 cv.addEventListener("pointermove", (ev) => {
   if (!drawing || !lastPt) return;
   const p = pt(ev);
+  if (erasing && eraserMode === "lasso") {
+    lassoPts.push(p);
+    if (preLassoSnap) ctx.putImageData(preLassoSnap, 0, 0);
+    ctx.save();
+    ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 3; ctx.setLineDash([10, 7]);
+    ctx.fillStyle = "rgba(255, 122, 26, 0.14)";
+    ctx.beginPath();
+    lassoPts.forEach((q, idx) => (idx === 0 ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y)));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    return;
+  }
   ctx.save();
   ctx.globalCompositeOperation = erasing ? "destination-out" : "source-over";
   ctx.strokeStyle = color;
-  ctx.lineWidth = erasing ? brushSize * 2.4 : brushSize;
+  ctx.lineWidth = erasing ? eraserSize : brushSize;
   ctx.lineCap = "round"; ctx.lineJoin = "round";
   ctx.beginPath(); ctx.moveTo(lastPt.x, lastPt.y); ctx.lineTo(p.x, p.y); ctx.stroke();
   ctx.restore();
   lastPt = p;
 });
-const stopDraw = () => { if (drawing) { drawing = false; lastPt = null; saveCurrentPage(); } };
+
+const stopDraw = () => {
+  if (!drawing) return;
+  drawing = false; lastPt = null;
+  if (erasing && eraserMode === "lasso" && preLassoSnap) {
+    ctx.putImageData(preLassoSnap, 0, 0);
+    if (lassoPts.length >= 3) {
+      ctx.save();
+      ctx.beginPath();
+      lassoPts.forEach((q, idx) => (idx === 0 ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y)));
+      ctx.closePath(); ctx.clip();
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.restore();
+      statusEl.textContent = "Erased selected circled area";
+    }
+    lassoPts = []; preLassoSnap = null;
+  }
+  saveCurrentPage();
+};
 cv.addEventListener("pointerup", stopDraw);
 cv.addEventListener("pointercancel", stopDraw);
 
-/* ================= Subject Mode + Toolbar Text Controls ================= */
-$("subjectSelect").onchange = () => {
-  const subj = $("subjectSelect").value;
-  pages[curIdx].subject = subj;
-  $("tvSubjectBadge").textContent = subj;
-  const codingMap = { Python: "python", Java: "java", "C++": "cpp", "DSA / Programming": "cpp" };
-  const isCoding = subj in codingMap || subj === "C";
-  $("codeBtn").classList.toggle("coding-ready", isCoding);
-  if (codingMap[subj]) {
-    $("codeLang").value = codingMap[subj];
-    $("codeLang").onchange();
-    if (!codeOpen) $("codeBtn").click();
-  }
-  statusEl.textContent = `Subject set to ${subj}`;
-};
+/* ================= Visual Storage & Web Search ================= */
+let savedVisuals = [];
+try { savedVisuals = JSON.parse(localStorage.getItem("cm_vis_store") || "[]"); } catch (_) {}
 
+function saveToStorage(item) {
+  if (!item || !item.url) return;
+  if (savedVisuals.some((x) => x.url === item.url)) return;
+  savedVisuals.unshift({ title: item.title || "Visual", url: item.url });
+  savedVisuals = savedVisuals.slice(0, 12);
+  try { localStorage.setItem("cm_vis_store", JSON.stringify(savedVisuals)); } catch (_) {}
+  renderStorage();
+}
+
+function insertVisualOnSlide(url, cap) {
+  if (!url) return;
+  pages[curIdx].diagramSrc = url;
+  pages[curIdx].diagramCap = cap || "";
+  $("tvDiagramImg").src = url;
+  $("tvDiagramCap").textContent = cap || "";
+  $("tvDiagramCap").hidden = !cap;
+  $("tvDiagramWrap").hidden = false;
+  $("tvBodyGrid").classList.add("has-diagram");
+  saveToStorage({ title: cap || "Board Visual", url });
+  statusEl.textContent = `Added "${cap || "visual"}" onto Slide ${curIdx + 1}`;
+}
+
+function renderVisualGrid(container, items) {
+  container.innerHTML = "";
+  items.forEach((it) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "vis-item";
+    const im = document.createElement("img"); im.src = it.url; im.alt = it.title || "Visual";
+    const sp = document.createElement("span"); sp.textContent = it.title || it.source || "Use visual";
+    b.append(im, sp);
+    b.onclick = () => insertVisualOnSlide(it.url, it.title);
+    container.append(b);
+  });
+}
+
+function renderStorage() { renderVisualGrid($("visStorage"), savedVisuals); }
+renderStorage();
+$("visClearStore").onclick = () => { savedVisuals = []; try { localStorage.removeItem("cm_vis_store"); } catch (_) {} renderStorage(); };
+
+async function runVisualSearch(queryText) {
+  const q = (queryText || $("visSearchInput").value).trim();
+  if (!q) return;
+  $("visSearchInput").value = q;
+  $("visSearchBtn").disabled = true;
+  $("visSummary").hidden = true;
+  $("visResults").innerHTML = "";
+  statusEl.textContent = `Searching visuals & facts for "${q}"…`;
+  try {
+    const r = await fetch(`/smart_search?q=${encodeURIComponent(q)}&subject=${encodeURIComponent($("subjectSelect").value)}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Search failed");
+    $("visGoogleWeb").href = d.google_url;
+    $("visGoogleImg").href = d.google_images_url;
+    $("visGoogleRow").hidden = false;
+    if (d.summary) {
+      $("visSummary").textContent = (d.wiki_title ? d.wiki_title + ": " : "") + d.summary;
+      $("visSummary").hidden = false;
+    }
+    renderVisualGrid($("visResults"), d.images || []);
+    (d.images || []).slice(0, 2).forEach(saveToStorage);
+    statusEl.textContent = `Found ${(d.images || []).length} visual(s) for "${q}" — click one to put it on the board`;
+  } catch (e) {
+    statusEl.textContent = e.message;
+  } finally {
+    $("visSearchBtn").disabled = false;
+  }
+}
+$("visSearchBtn").onclick = () => runVisualSearch();
+$("visSearchInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") runVisualSearch(); });
+
+/* ================= Text Controls & Smart Voice Formatting ================= */
 $("smartToggleBtn").onclick = () => {
   smartNotes = !smartNotes;
   $("smartToggleBtn").classList.toggle("active", smartNotes);
   $("smartToggleBtn").textContent = smartNotes ? "✨ Smart Notes: ON" : "✨ Smart Notes: OFF";
 };
-
 $("txtUp").onclick = () => { fontSize = Math.min(34, fontSize + 2); manualEl.style.fontSize = (fontSize + 2) + "px"; renderCards(pages[curIdx]); };
 $("txtDown").onclick = () => { fontSize = Math.max(15, fontSize - 2); manualEl.style.fontSize = (fontSize + 2) + "px"; renderCards(pages[curIdx]); };
 $("clearTxtBtn").onclick = () => {
-  const p = pages[curIdx];
-  p.title = ""; p.cards = []; p.manual = ""; p.diagramSrc = "";
+  const p = pages[curIdx]; p.talkingAbout = ""; p.title = ""; p.cards = []; p.manual = ""; p.diagramSrc = ""; p.diagramCap = "";
   loadPage(curIdx);
 };
 $("editTxtBtn").onclick = () => {
@@ -230,7 +408,6 @@ $("editTxtBtn").onclick = () => {
   statusEl.textContent = textEditMode ? "Text edit mode — click any title or note to type" : "Pencil draw mode";
 };
 
-/* ================= Live Mic -> Smart AI Colorful Notes + Auto Diagrams ================= */
 async function applySmartSpeech(speech) {
   const subject = $("subjectSelect").value;
   if (!smartNotes) {
@@ -239,22 +416,28 @@ async function applySmartSpeech(speech) {
     saveCurrentPage();
     return;
   }
-  statusEl.textContent = `Organizing "${speech.slice(0, 40)}…" for ${subject}…`;
+  statusEl.textContent = `Understanding "${speech.slice(0, 42)}…" (${subject})…`;
   try {
     const r = await fetch("/smart_format", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ speech, subject }),
+      body: JSON.stringify({ speech, subject, current_topic: pages[curIdx].talkingAbout || pages[curIdx].title }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "Format failed");
+    if (d.talking_about) {
+      pages[curIdx].talkingAbout = d.talking_about;
+      $("tvTopicName").textContent = d.talking_about;
+      $("tvTopicPill").hidden = false;
+    }
     if (d.title) {
       if (pages[curIdx].title && pages[curIdx].cards.length >= 2) createNewPage(true);
       pages[curIdx].title = d.title;
       titleEl.textContent = d.title;
+      if (d.talking_about) { pages[curIdx].talkingAbout = d.talking_about; $("tvTopicName").textContent = d.talking_about; $("tvTopicPill").hidden = false; }
     }
     const toAdd = [];
-    (d.points || []).forEach((pt) => toAdd.push({ kind: "point", label: pt.label, text: pt.text, color: pt.color || "#38bdf8" }));
+    (d.points || []).forEach((pt) => toAdd.push({ kind: pt.level === "common" ? "common" : "subpoint", label: pt.label, text: pt.text, color: pt.color || "#38bdf8" }));
     if (d.definition) toAdd.push({ kind: "def", label: "Definition", text: d.definition, color: "#43d97b" });
     if (d.formula) toAdd.push({ kind: "formula", label: "Formula", text: d.formula, color: "#f472b6" });
     if (d.important) toAdd.push({ kind: "imp", label: "Key Fact", text: d.important, color: "#ff7a1a" });
@@ -265,19 +448,22 @@ async function applySmartSpeech(speech) {
       ensureSpaceOrNewPage();
     }
     renderCards(pages[curIdx]);
-    if (d.diagram_prompt) {
-      fetch(`/image?style=2d&n=${curIdx}&q=${encodeURIComponent(d.diagram_prompt.slice(0, 70))}&p=${encodeURIComponent(d.diagram_prompt)}`)
+
+    if (d.image_prompt || d.image_query) {
+      const style = d.image_style === "photo" ? "photo" : "2d";
+      const targetIdx = curIdx;
+      fetch(`/image?style=${style}&n=${targetIdx}&q=${encodeURIComponent(d.image_query || d.talking_about || "")}&p=${encodeURIComponent(d.image_prompt || d.image_query || "")}`)
         .then((res) => res.json())
         .then((img) => {
           if (!img.url) return;
-          pages[curIdx].diagramSrc = img.url;
-          $("tvDiagramImg").src = img.url;
-          $("tvDiagramWrap").hidden = false;
-          $("tvBodyGrid").classList.add("has-diagram");
+          pages[targetIdx].diagramSrc = img.url;
+          pages[targetIdx].diagramCap = d.image_query || d.talking_about || "";
+          if (targetIdx === curIdx) insertVisualOnSlide(img.url, pages[targetIdx].diagramCap);
+          else saveToStorage({ title: pages[targetIdx].diagramCap, url: img.url });
         })
         .catch(() => {});
     }
-    statusEl.textContent = "Listening… smart notes updated on board";
+    statusEl.textContent = "Listening… organized title, sub-points & accurate visual on board";
   } catch (e) {
     const cur = manualEl.textContent.trim();
     manualEl.textContent = (cur ? cur + " " : "") + speech;
@@ -296,10 +482,7 @@ function stopMic() {
   statusEl.textContent = "Mic stopped";
 }
 function startMic() {
-  if (!SpeechRec) {
-    statusEl.textContent = "Speech recognition requires Chrome or Edge. Click ⌨️ Type to write directly.";
-    return;
-  }
+  if (!SpeechRec) { statusEl.textContent = "Speech recognition requires Chrome or Edge. Click ⌨️ Type to write."; return; }
   rec = new SpeechRec();
   rec.lang = $("micLang").value;
   rec.continuous = true;
@@ -307,7 +490,7 @@ function startMic() {
   listening = true;
   $("micBtn").classList.add("listening");
   $("tvLed").classList.add("rec");
-  statusEl.textContent = "Listening… speak naturally and watch clean notes appear";
+  statusEl.textContent = "Listening… speak naturally and watch hierarchical notes + accurate visuals appear";
 
   rec.onresult = (ev) => {
     let interim = "";
@@ -341,7 +524,7 @@ $("dlSlidesBtn").onclick = async () => {
     interimEl.hidden = true;
     for (let i = 0; i < pages.length; i++) {
       loadPage(i);
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 90));
       const canvas = await html2canvas(board, { scale: 1.5, useCORS: true, backgroundColor: "#0b1629" });
       folder.file(`smart-slide-${i + 1}.png`, await new Promise((r) => canvas.toBlob(r, "image/png")));
     }
@@ -358,7 +541,7 @@ $("dlSlidesBtn").onclick = async () => {
   }
 };
 
-/* ================= Code Editor + Line Numbers + Pencil OCR + Runner ================= */
+/* ================= Code Editor + On-Screen Keypad + Pencil OCR + Runner ================= */
 function syncLineNumbers() {
   const n = Math.max(1, $("codeEdit").value.split("\n").length);
   $("codeLines").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
@@ -368,16 +551,6 @@ $("codeEdit").value = STARTERS.python;
 syncLineNumbers();
 $("codeEdit").addEventListener("input", syncLineNumbers);
 $("codeEdit").addEventListener("scroll", () => { $("codeLines").scrollTop = $("codeEdit").scrollTop; });
-
-$("codeBtn").onclick = () => {
-  codeOpen = !codeOpen;
-  $("codePanel").hidden = !codeOpen;
-  $("tvFrame").classList.toggle("with-code", codeOpen);
-  $("codeBtn").classList.toggle("active", codeOpen);
-  statusEl.textContent = codeOpen
-    ? "Code Editor open — type code OR write with the colorful pencil and click Pencil → Code"
-    : "Smart Board mode";
-};
 
 $("codeLang").onchange = () => {
   const lang = $("codeLang").value;
@@ -391,12 +564,62 @@ $("codeLang").onchange = () => {
 $("codeEdit").addEventListener("keydown", (ev) => {
   if (ev.key === "Tab") {
     ev.preventDefault();
-    const s = $("codeEdit").selectionStart, e = $("codeEdit").selectionEnd, v = $("codeEdit").value;
-    $("codeEdit").value = v.slice(0, s) + "    " + v.slice(e);
-    $("codeEdit").selectionStart = $("codeEdit").selectionEnd = s + 4;
-    syncLineNumbers();
+    insertInEditor("    ");
   }
 });
+
+function insertInEditor(txt) {
+  const ed = $("codeEdit");
+  const s = ed.selectionStart ?? ed.value.length, e = ed.selectionEnd ?? ed.value.length;
+  ed.value = ed.value.slice(0, s) + txt + ed.value.slice(e);
+  ed.selectionStart = ed.selectionEnd = s + txt.length;
+  ed.focus();
+  syncLineNumbers();
+}
+
+// Build on-screen touchscreen keypad for Code Editor
+let kpUpper = false;
+const SYMS = ["{", "}", "(", ")", "[", "]", ";", ":", "=", "<", ">", "\"", "'", "+", "-", "*", "/", "#", "//", "Tab", "Enter", "Space", "⌫"];
+SYMS.forEach((sym) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "kp-key" + (sym.length > 2 ? " kp-wide" : "");
+  b.textContent = sym;
+  b.onclick = () => {
+    if (sym === "Tab") insertInEditor("    ");
+    else if (sym === "Enter") insertInEditor("\n");
+    else if (sym === "Space") insertInEditor(" ");
+    else if (sym === "⌫") {
+      const ed = $("codeEdit"), s = ed.selectionStart ?? ed.value.length, e = ed.selectionEnd ?? ed.value.length;
+      if (s !== e) { ed.value = ed.value.slice(0, s) + ed.value.slice(e); ed.selectionStart = ed.selectionEnd = s; }
+      else if (s > 0) { ed.value = ed.value.slice(0, s - 1) + ed.value.slice(s); ed.selectionStart = ed.selectionEnd = s - 1; }
+      ed.focus(); syncLineNumbers();
+    } else insertInEditor(sym);
+  };
+  $("kpSymbols").append(b);
+});
+
+const ALPHA_ROWS = ["1234567890_.", "qwertyuiop", "asdfghjkl", "zxcvbnm,"];
+function buildAlphaKeys() {
+  $("kpAlpha").innerHTML = "";
+  const sh = document.createElement("button");
+  sh.type = "button"; sh.className = "kp-key kp-wide"; sh.textContent = kpUpper ? "CAPS ON" : "Shift";
+  sh.onclick = () => { kpUpper = !kpUpper; buildAlphaKeys(); };
+  $("kpAlpha").append(sh);
+  ALPHA_ROWS.join("").split("").forEach((ch) => {
+    const val = kpUpper && /[a-z]/.test(ch) ? ch.toUpperCase() : ch;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "kp-key"; b.textContent = val;
+    b.onclick = () => insertInEditor(val);
+    $("kpAlpha").append(b);
+  });
+}
+buildAlphaKeys();
+
+$("keypadToggleBtn").onclick = () => {
+  const show = $("codeKeypad").hidden;
+  $("codeKeypad").hidden = !show;
+  $("keypadToggleBtn").classList.toggle("active", show);
+};
 
 function boardImageForOcr() {
   const tmp = document.createElement("canvas");
@@ -469,10 +692,7 @@ $("ocrRunBtn").onclick = async () => { if (await readPencilCode()) await runEdit
 $("runBtn").onclick = () => runEditorCode();
 
 /* ================= Voice Explainer for Board Text + Code (Range, Tone, Depth) ================= */
-$("exScope").onchange = () => {
-  $("rangeControls").hidden = $("exScope").value !== "range";
-};
-
+$("exScope").onchange = () => { $("rangeControls").hidden = $("exScope").value !== "range"; };
 $("exMicBtn").onclick = async () => {
   saveCurrentPage();
   const p = pages[curIdx];
@@ -517,5 +737,6 @@ $("exMicBtn").onclick = async () => {
   }
 };
 
+syncSubjectUI();
 loadPage(0);
 })();

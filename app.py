@@ -840,54 +840,148 @@ def smartboard():
 
 @app.route("/smart_format", methods=["POST"])
 def smart_format():
-    """Turn raw teacher speech into clean, colorful, subject-aware Smart TV notes, formulas, and diagrams."""
+    """Turn raw teacher speech into clean, colorful, hierarchical Smart TV notes (title, subpoint, common line, formula, image)."""
     data = request.get_json(silent=True) or {}
     speech = str(data.get("speech") or "").strip()[:2000]
     subject = str(data.get("subject") or "General").strip()[:60]
+    current_topic = str(data.get("current_topic") or "").strip()[:120]
     if not speech:
         return jsonify(error="No speech text received."), 400
+    is_real_subj = subject in ("History", "Geography")
     system = (
         f"You are an intelligent Smart TV classroom board assistant. Current selected subject: {subject}. "
-        "The teacher just spoke aloud while teaching. Clean out ALL conversational filler words "
-        "(such as 'okay let's see', 'now we can start', 'which is related to', 'and all', 'basically', 'you know', 'so yeah'). "
-        "Extract ONLY the meaningful educational content and organize it cleanly for a colorful Smart Board slide. "
-        "Return ONLY JSON with keys: "
-        '"title" (string: bold topic heading ONLY if the speaker introduced a topic/concept, else ""), '
-        '"points" (list of {"label": "1-2 word keyword", "text": "clean concise point", "color": "#38bdf8|#ffd54a|#43d97b|#ff9e55|#f472b6"}), '
-        '"definition" (string: crisp 1-line meaning/definition of any key technical/subject term mentioned, especially for Mathematics, History, Science, or DSA; else ""), '
-        '"formula" (string: mathematical/scientific formula or syntax pattern if applicable using clean readable Unicode symbols like ∂f/∂x, ∫, ∑, √, x², → — NEVER raw LaTeX backslashes or $ signs; else ""), '
-        '"important" (string: 1 key fact, year, complexity, or exam highlight if relevant for History/Science/DSA, else ""), '
-        '"diagram_prompt" (string: short 2D visual diagram/illustration description WITHOUT text if a visual diagram helps explain a Math/History/Science/DSA concept like partial derivative, fort/revolution, array, etc., else ""). '
-        "Keep every point short, scannable, and crystal clear. Never repeat filler phrases."
+        f"Current active topic on board: {current_topic or 'None yet'}. "
+        "The teacher just spoke aloud. Remove ALL filler phrases ('okay let's see', 'now we can start', 'which is related to', 'and all', 'basically', 'you know', 'so yeah'). "
+        "Identify the exact hierarchy of what was said: "
+        "1) If the speaker is introducing or naming a new main topic, set 'title' (bold heading) and 'talking_about' (2-4 words naming what we are talking about). "
+        "2) Classify each extracted point in 'points' with a 'level': "
+        "'subpoint' (a key sub-topic, feature, property, type, or step under the main topic — give it a colorful 1-2 word 'label') OR "
+        "'common' (a general supporting detail, ordinary explanation, or everyday example line). "
+        "3) If a technical/math/history term is mentioned, fill 'definition' (1-line meaning), 'formula' (clean Unicode symbols like ∂f/∂x, ∫, ∑, √, x², → — NEVER LaTeX backslashes or $), and 'important' (key exam fact/year/complexity). "
+        "4) ALWAYS provide 'image_query' (2-4 crisp English keywords for the concrete subject spoken, e.g. 'India political map', 'Chhatrapati Shivaji Maharaj fort', 'golden retriever dog', 'array data structure') and "
+        "'image_prompt' (ONE clear, accurate visual scene WITHOUT any text/letters/words describing that exact concept so the board displays an accurate picture just like a PPT slide). "
+        f"Set 'image_style' to '{'photo' if is_real_subj else '2d'}' (use 'photo' for real maps, historical forts, monuments, people, or places; '2d' for diagrams, math curves, DSA structures, or concepts). "
+        "Return ONLY JSON: "
+        '{"talking_about":"...","title":"...","points":[{"level":"subpoint|common","label":"...","text":"...","color":"#38bdf8|#ffd54a|#43d97b|#ff9e55|#f472b6"}],'
+        '"definition":"...","formula":"...","important":"...","image_query":"...","image_prompt":"...","image_style":"2d|photo"}.'
     )
     try:
         resp = gemini_call(
-            contents=json.dumps({"subject": subject, "speech": speech}),
+            contents=json.dumps({"subject": subject, "current_topic": current_topic, "speech": speech}),
             config=types.GenerateContentConfig(system_instruction=system, max_output_tokens=2048, response_mime_type="application/json"),
         )
         d = json.loads((resp.text or "").strip().removeprefix("```json").removesuffix("```").strip())
         pts = []
         for p in (d.get("points") or []):
             if isinstance(p, dict) and str(p.get("text") or "").strip():
+                lvl = "common" if p.get("level") == "common" else "subpoint"
                 pts.append({
+                    "level": lvl,
                     "label": str(p.get("label") or "").strip()[:24],
                     "text": str(p.get("text") or "").strip()[:220],
                     "color": str(p.get("color") or "#38bdf8")[:16],
                 })
+        istyle = "photo" if d.get("image_style") == "photo" else "2d"
         return jsonify(
+            talking_about=str(d.get("talking_about") or "").strip()[:60],
             title=str(d.get("title") or "").strip()[:90],
             points=pts[:5],
             definition=str(d.get("definition") or "").strip()[:240],
             formula=str(d.get("formula") or "").strip()[:180],
             important=str(d.get("important") or "").strip()[:220],
-            diagram_prompt=str(d.get("diagram_prompt") or "").strip()[:200],
+            image_query=str(d.get("image_query") or "").strip()[:80],
+            image_prompt=str(d.get("image_prompt") or "").strip()[:240],
+            image_style=istyle,
         )
     except Exception as e:
         app.logger.warning("smart_format fallback: %s", e)
         cleaned = re.sub(r"\b(okay|ok|let's see|lets see|now we can start|today's topic|which is related to|and all|basically|you know|so yeah)\b", "", speech, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.")
-        return jsonify(title="", points=[{"label": subject, "text": cleaned or speech, "color": "#38bdf8"}],
-                       definition="", formula="", important="", diagram_prompt="")
+        return jsonify(talking_about=current_topic or subject, title="",
+                       points=[{"level": "common", "label": "", "text": cleaned or speech, "color": "#38bdf8"}],
+                       definition="", formula="", important="",
+                       image_query=cleaned[:60], image_prompt=cleaned[:180],
+                       image_style="photo" if is_real_subj else "2d")
+
+
+@app.route("/smart_search")
+def smart_search():
+    """Search real educational visuals (Wikimedia Commons + Wikipedia summary + Google search links) for non-coding subjects."""
+    q = (request.args.get("q") or "").strip()[:120]
+    subject = (request.args.get("subject") or "General").strip()[:60]
+    if not q:
+        return jsonify(error="Please enter something to search."), 400
+
+    summary, wiki_title, wiki_url = "", "", ""
+    results = []
+    search_q = q if subject in ("General", "English") or subject.lower() in q.lower() else f"{q}"
+
+    # 1. Wikipedia concise summary + lead image
+    try:
+        wapi = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+            "action": "query", "list": "search", "srsearch": f"{q} {subject if subject not in ('General', 'English') else ''}".strip(),
+            "srlimit": 1, "format": "json",
+        })
+        hits = json.loads(_get(wapi, timeout=8)[0]).get("query", {}).get("search") or []
+        if hits:
+            wiki_title = hits[0]["title"]
+            s_url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(wiki_title.replace(" ", "_"))
+            sdata = json.loads(_get(s_url, timeout=8)[0])
+            summary = str(sdata.get("extract") or "").strip()[:360]
+            wiki_url = (sdata.get("content_urls") or {}).get("desktop", {}).get("page", "")
+            thumb = (sdata.get("thumbnail") or {}).get("source")
+            if thumb:
+                try:
+                    results.append({"title": wiki_title, "url": _data_uri(*_get(thumb, timeout=10)), "source": "Wikipedia"})
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    # 2. Wikimedia Commons real photos / maps / historical visuals
+    try:
+        capi = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+            "action": "query", "generator": "search", "gsrsearch": "filetype:bitmap " + search_q, "gsrnamespace": 6,
+            "gsrlimit": 6, "prop": "imageinfo", "iiprop": "url|mime", "iiurlwidth": 800, "format": "json",
+        })
+        pages = json.loads(_get(capi, timeout=10)[0]).get("query", {}).get("pages", {})
+        for p in sorted(pages.values(), key=lambda x: x.get("index", 99)):
+            ii = (p.get("imageinfo") or [{}])[0]
+            if ii.get("mime") in ("image/jpeg", "image/png") and ii.get("thumburl"):
+                try:
+                    uri = _data_uri(*_get(ii["thumburl"], timeout=10))
+                    title = str(p.get("title") or q).removeprefix("File:").rsplit(".", 1)[0][:50]
+                    results.append({"title": title, "url": uri, "source": "Wikimedia"})
+                    if len(results) >= 5:
+                        break
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    # 3. Ensure at least one clean visual even if Commons has nothing
+    if not results:
+        try:
+            style = "photo" if subject in ("History", "Geography") else "2d"
+            uri = None
+            try:
+                uri = _cloudflare(f"{q} ({subject}), clear educational visual, no text, no watermark")
+            except Exception:
+                uri = _gemini_svg(f"{q} ({subject})", "2d")
+            if uri:
+                results.append({"title": q, "url": uri, "source": "ClassMitra AI"})
+        except Exception:
+            pass
+
+    return jsonify(
+        query=q,
+        wiki_title=wiki_title,
+        summary=summary,
+        wiki_url=wiki_url,
+        google_url="https://www.google.com/search?" + urllib.parse.urlencode({"q": f"{q} {subject}".strip()}),
+        google_images_url="https://www.google.com/search?" + urllib.parse.urlencode({"tbm": "isch", "q": f"{q} {subject}".strip()}),
+        images=results,
+    )
 
 
 @app.route("/explain_board", methods=["POST"])
