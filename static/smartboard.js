@@ -143,7 +143,7 @@ function setSideMode(mode) {
   $("visualBtn").classList.toggle("active", mode === "visual");
 }
 
-function syncSubjectUI() {
+function syncSubjectUI(userChanged) {
   const subj = $("subjectSelect").value;
   pages[curIdx].subject = subj;
   $("tvSubjectBadge").textContent = subj;
@@ -153,12 +153,14 @@ function syncSubjectUI() {
   if (isCoding) {
     $("codeLang").value = CODING_SUBJECTS[subj];
     $("codeLang").onchange();
+  } else if (userChanged && subj !== "General") {
+    setSideMode("visual");
   }
   statusEl.textContent = isCoding
     ? `${subj} selected — Coding Studio available (click 💻 Code)`
     : `${subj} selected — use 🎤 Mic or 🗂️ Visual Storage (maps, history, diagrams)`;
 }
-$("subjectSelect").onchange = syncSubjectUI;
+$("subjectSelect").onchange = () => syncSubjectUI(true);
 $("codeBtn").onclick = () => setSideMode(sideMode === "code" ? "none" : "code");
 $("closeCodeBtn").onclick = () => setSideMode("none");
 $("visualBtn").onclick = () => setSideMode(sideMode === "visual" ? "none" : "visual");
@@ -452,6 +454,7 @@ async function applySmartSpeech(speech) {
     if (d.image_prompt || d.image_query) {
       const style = d.image_style === "photo" ? "photo" : "2d";
       const targetIdx = curIdx;
+      statusEl.textContent = `Generating accurate visual for "${d.image_query || d.talking_about || "topic"}"…`;
       fetch(`/image?style=${style}&n=${targetIdx}&q=${encodeURIComponent(d.image_query || d.talking_about || "")}&p=${encodeURIComponent(d.image_prompt || d.image_query || "")}`)
         .then((res) => res.json())
         .then((img) => {
@@ -462,8 +465,9 @@ async function applySmartSpeech(speech) {
           else saveToStorage({ title: pages[targetIdx].diagramCap, url: img.url });
         })
         .catch(() => {});
+    } else {
+      statusEl.textContent = "Listening… organized title & sub-points on board";
     }
-    statusEl.textContent = "Listening… organized title, sub-points & accurate visual on board";
   } catch (e) {
     const cur = manualEl.textContent.trim();
     manualEl.textContent = (cur ? cur + " " : "") + speech;
@@ -737,6 +741,6 @@ $("exMicBtn").onclick = async () => {
   }
 };
 
-syncSubjectUI();
+syncSubjectUI(false);
 loadPage(0);
 })();

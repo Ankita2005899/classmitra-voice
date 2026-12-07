@@ -858,8 +858,9 @@ def smart_format():
         "'subpoint' (a key sub-topic, feature, property, type, or step under the main topic — give it a colorful 1-2 word 'label') OR "
         "'common' (a general supporting detail, ordinary explanation, or everyday example line). "
         "3) If a technical/math/history term is mentioned, fill 'definition' (1-line meaning), 'formula' (clean Unicode symbols like ∂f/∂x, ∫, ∑, √, x², → — NEVER LaTeX backslashes or $), and 'important' (key exam fact/year/complexity). "
-        "4) ALWAYS provide 'image_query' (2-4 crisp English keywords for the concrete subject spoken, e.g. 'India political map', 'Chhatrapati Shivaji Maharaj fort', 'golden retriever dog', 'array data structure') and "
-        "'image_prompt' (ONE clear, accurate visual scene WITHOUT any text/letters/words describing that exact concept so the board displays an accurate picture just like a PPT slide). "
+        "4) ALWAYS provide 'image_query' (2-4 crisp English keywords for ONE concrete subject spoken, e.g. 'India political map', 'Raigad fort Maharashtra', 'golden retriever dog', 'array memory blocks') and "
+        "'image_prompt' (ONE English sentence, max 30 words, describing ONE simple, clean, uncluttered visual scene with ONE concrete main subject, natural setting, and accurate anatomy — "
+        "matching PPT slide image quality. Literally show the subject in its field, NEVER metaphors or puns, and NEVER include signs, banners, labels, letters, words, numbers, or text in the picture). "
         f"Set 'image_style' to '{'photo' if is_real_subj else '2d'}' (use 'photo' for real maps, historical forts, monuments, people, or places; '2d' for diagrams, math curves, DSA structures, or concepts). "
         "Return ONLY JSON: "
         '{"talking_about":"...","title":"...","points":[{"level":"subpoint|common","label":"...","text":"...","color":"#38bdf8|#ffd54a|#43d97b|#ff9e55|#f472b6"}],'
@@ -916,15 +917,21 @@ def smart_search():
     results = []
     search_q = q if subject in ("General", "English") or subject.lower() in q.lower() else f"{q}"
 
-    # 1. Wikipedia concise summary + lead image
+    # 1. Wikipedia concise summary + lead image (try exact query first so e.g. 'India map' doesn't hit generic 'Map')
     try:
         wapi = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-            "action": "query", "list": "search", "srsearch": f"{q} {subject if subject not in ('General', 'English') else ''}".strip(),
-            "srlimit": 1, "format": "json",
+            "action": "query", "list": "search", "srsearch": q,
+            "srlimit": 3, "format": "json",
         })
         hits = json.loads(_get(wapi, timeout=8)[0]).get("query", {}).get("search") or []
+        if not hits and subject not in ("General", "English"):
+            wapi2 = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "query", "list": "search", "srsearch": f"{q} {subject}", "srlimit": 2, "format": "json",
+            })
+            hits = json.loads(_get(wapi2, timeout=8)[0]).get("query", {}).get("search") or []
         if hits:
-            wiki_title = hits[0]["title"]
+            best = next((h for h in hits if len(h["title"].split()) > 1 or h["title"].lower() in q.lower()), hits[0])
+            wiki_title = best["title"]
             s_url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(wiki_title.replace(" ", "_"))
             sdata = json.loads(_get(s_url, timeout=8)[0])
             summary = str(sdata.get("extract") or "").strip()[:360]
