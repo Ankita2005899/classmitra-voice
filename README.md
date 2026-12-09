@@ -1,29 +1,32 @@
-# ClassMitra Studio
+<div align="center">
 
-One page. Type your lesson or upload a file, click one button, and get:
+# 🎙️ ClassMitra Voice Studio & Smart TV Board
 
-1. **Slides** with a matching image on every slide: editable (move, resize, recolour, upload images or logos), downloadable as a real **PowerPoint (.pptx)** or as PNG images.
-2. **A spoken explanation** in the voice of the character you choose (teacher, principal, scientist, farmer, cricketer, shopkeeper, storyteller).
-3. **A teacher who teaches your slides**: each slide appears on the screen behind him, he explains it point by point with a laser pointer, then asks one question about that slide. The next slide starts only after a correct answer. At the end you get your score. Download the lesson as a WebM video.
+**AI Slide Generator, Lip-Synced Human Teacher Video & Interactive Classroom Board**
 
-Input: text, or a file: PowerPoint (.pptx), Word (.docx), PDF (.pdf), images (.png .jpg .jpeg .webp), text (.txt .md), up to 15 MB.
+> **Note:** This standalone Flask prototype has now been merged directly into the unified **[ClassMitra](https://github.com/Ankita2005899/classmitra)** platform (Admin Lecture Studio, Smart TV Board, and Student Dashboard Publishing).
 
-## Run locally
-```
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env      # then fill in the keys
-python app.py
-```
-Open http://127.0.0.1:5000
+</div>
 
-Check your keys any time with `python check_keys.py`.
+---
 
-## Keys (.env)
-- `GEMINI_API_KEY`: text, slides, and reading images / scanned PDFs (free at aistudio.google.com/apikey)
-- `CF_ACCOUNT_ID` + `CF_API_TOKEN`: slide images (Cloudflare Workers AI, free allowance)
-- Optional: `PEXELS_API_KEY`, `PIXABAY_API_KEY` for real stock photos
+## ✨ Output Previews
 
-## Deploy on Render
-Build: `pip install -r requirements.txt`  Start: `gunicorn app:app --timeout 120`. Add the keys as environment variables.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>AI Teacher Video Player &amp; Best Explanation</b><br><br>
+      <img src="docs/screenshots/studio.png" alt="Lecture Studio & AI Teacher" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Interactive Smart TV Board &amp; Visual Storage</b><br><br>
+      <img src="docs/screenshots/smartboard.png" alt="Smart TV Board" width="100%" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🧩 Highlights
+- **Lecture Studio (`studio.html`)** — Text/PDF/PPTX/DOCX → 6 AI slides with FLUX visuals, `.pptx` & `.zip` export, full-body Human Teacher video recording, and **Best Explanation** corner animation.
+- **Smart TV Board (`smartboard.html`)** — Live speech-to-notes hierarchy, thickness slider pencils, circle-lasso eraser, Visual Storage search, and Code Studio.
